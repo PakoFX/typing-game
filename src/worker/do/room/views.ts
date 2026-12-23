@@ -1,0 +1,77 @@
+import {
+  PROTOCOL_VERSION,
+  type PlayerView,
+  type RoundView,
+  type ServerMessage,
+} from "../../../shared/protocol";
+import type { RoomState, Slot } from "./types";
+
+/** Traducción del estado interno a lo que ve el cliente. */
+
+export function playerViews(room: RoomState, slots: readonly Slot[]): PlayerView[] {
+  const totals = new Map(room.standings.map((s) => [s.slot, s.totalPoints]));
+  return slots
+    .filter((s) => !s.gone)
+    .map((s) => ({
+      slot: s.slot,
+      nickname: s.nickname,
+      color: s.color,
+      isOwner: s.isOwner,
+      isGuest: s.userId === null,
+      isReady: s.isReady,
+      connected: s.connected,
+      totalPoints: totals.get(s.slot) ?? 0,
+    }));
+}
+
+function roundView(room: RoomState): RoundView {
+  return {
+    startAt: room.roundStartAt!,
+    text: room.text!,
+    phraseId: room.phraseId!,
+    round: room.round,
+    totalRounds: room.settings.totalRounds,
+    lives: room.lives,
+  };
+}
+
+export function welcomeView(room: RoomState, slots: readonly Slot[], me: Slot): ServerMessage {
+  const racing = room.phase === "countdown" || room.phase === "running";
+  return {
+    t: "welcome",
+    version: PROTOCOL_VERSION,
+    you: { slot: me.slot, userId: me.userId },
+    roomCode: room.roomCode,
+    phase: room.phase,
+    settings: room.settings,
+    players: playerViews(room, slots),
+    round: room.round,
+    serverTime: Date.now(),
+    ranked: room.ranked !== null,
+    race: racing && me.run ? { ...roundView(room), epoch: me.epoch, typing: me.run.typing } : null,
+    lastRound: room.phase === "intermission" || room.phase === "ended" ? room.lastRound : null,
+  };
+}
+
+export function countdownView(room: RoomState, me: Slot): ServerMessage {
+  return {
+    t: "countdown",
+    ...roundView(room),
+    epoch: me.epoch,
+    serverTime: Date.now(),
+    settings: room.settings,
+  };
+}
+
+export function tickView(slots: readonly Slot[]): ServerMessage {
+  return {
+    t: "tick",
+    ts: Date.now(),
+    players: slots
+      .filter((s) => s.run !== null)
+      .map((s) => {
+        const { index, state, lives, streak } = s.run!.typing;
+        return { slot: s.slot, index, state, lives, streak, done: s.run!.status !== null };
+      }),
+  };
+}

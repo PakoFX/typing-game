@@ -1,0 +1,68 @@
+import type { RoomPhase, RoomSettings, RoundEndView, StandingView } from "../../../shared/protocol";
+import type { FinishStatus, RankedEntry } from "../../../shared/scoring";
+import type { TypingState } from "../../../shared/typing-rules";
+
+/** Lo que un jugador lleva hecho en la ronda en curso. */
+export interface SlotRun {
+  typing: TypingState;
+  /** Último frame aplicado dentro de la época. El siguiente debe ser `lastN + 1`. */
+  lastN: number;
+  /** Suma de los `dt` de la época: el reloj con el que el cliente mide. */
+  clock: number;
+  /** Milisegundo de ronda del último evento aplicado. Nunca retrocede. */
+  lastAt: number;
+  status: FinishStatus | null;
+  finishMs: number | null;
+  finishSeq: number | null;
+  exitSeq: number | null;
+  /**
+   * Cuándo se tecleó cada carácter correcto y dónde falló. El servidor ya lo
+   * necesita para derivar el avance, así que el fantasma sale gratis.
+   */
+  charTimes: number[];
+  errorLog: [number, number][];
+}
+
+export interface Slot {
+  slot: number;
+  userId: string | null;
+  guestId: string | null;
+  nickname: string;
+  color: string;
+  isOwner: boolean;
+  isReady: boolean;
+  connected: boolean;
+  disconnectedAt: number | null;
+  /** Generación del socket vigente: el cierre de uno anterior no cuenta. */
+  conn: number;
+  /** Época de tecleo. Crece siempre, también entre rondas. */
+  epoch: number;
+  /** Salió del lobby: su sitio queda libre. */
+  gone: boolean;
+  /** Abandonó con la partida empezada: conserva sus puntos, pero no se le espera. */
+  left: boolean;
+  run: SlotRun | null;
+  /** WPM de cada ronda terminada, para la media de la partida. */
+  wpms: number[];
+}
+
+export interface RoomState {
+  roomCode: string;
+  phase: RoomPhase;
+  settings: RoomSettings;
+  round: number;
+  /** Orden de llegada y de salida dentro de la ronda. */
+  seq: number;
+  roundStartAt: number | null;
+  phraseId: string | null;
+  text: string | null;
+  lives: number;
+  lastActivity: number;
+  matchId: string | null;
+  roundId: string | null;
+  /** Solo en ranked: la temporada y las cuentas que emparejó el Matchmaker. */
+  ranked: { seasonId: string; roster: string[] } | null;
+  history: RankedEntry[][];
+  standings: StandingView[];
+  lastRound: RoundEndView | null;
+}

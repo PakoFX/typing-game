@@ -1,0 +1,125 @@
+import {
+  ghostBatch, matchEndBatch, matchInsert, roundCloseBatch, roundInsert,
+  type GhostCandidate, type MatchEnd, type MatchStart, type Rating, type RoundPersist, type RoundStart,
+} from "../persist";
+import type { RoomTimers } from "./RoomTimers";
+
+/**
+ * Lo que falta por escribir en D1. Son copias: nada aquí apunta al estado vivo
+ * de la sala, que para cuando se escriba puede ir ya por la ronda siguiente.
+ */
+export type PersistJob =
+  | { kind: "roundStart"; match: MatchStart | null; round: RoundStart }
+  | { kind: "roundEnd"; round: RoundPersist; ghosts: GhostCandidate[]; now: number }
+  | { kind: "matchEnd"; match: MatchEnd };
+
+const KEY = "outbox";
+const MAX_ATTEMPTS = 8;
+const BASE_RETRY_MS = 2_000;
+const MAX_RETRY_MS = 5 * 60_000;
+
+/**
+ * Bandeja de salida hacia D1. El juego nunca espera a la base: el trabajo se
+ * guarda primero en el Durable Object y se escribe en orden, reintentando por
+ * alarma. Cada batch es idempotente, así que repetir uno cuyo resultado se
+ * desconoce es seguro.
+ */
+export class RoomPersistence {
+  private jobs: PersistJob[] = [];
+  private attempts = 0;
+  private draining: Promise<void> | null = null;
+
+  constructor(
+    private storage: DurableObjectStorage,
+    private db: D1Database,
+    private timers: RoomTimers,
+  ) {}
+
+  async load() {
+    const saved = await this.storage.get<{ jobs: PersistJob[]; attempts: number }>(KEY);
+    this.jobs = saved?.jobs ?? [];
+    this.attempts = saved?.attempts ?? 0;
+  }
+
+  get pending(): boolean {
+    return this.jobs.length > 0;
+  }
+
+  async enqueue(...jobs: PersistJob[]) {
+    this.jobs.push(...jobs);
+    await this.save();
+  }
+
+  /** Escribe todo lo pendiente. Las llamadas simultáneas comparten la misma pasada. */
+  drain(): Promise<void> {
+    this.draining ??= this.run().finally(() => {
+      this.draining = null;
+    });
+    return this.draining;
+  }
+
+  private async run() {
+    while (this.jobs.length > 0) {
+      try {
+        await this.write(this.jobs[0]!);
+      } catch (err) {
+        this.attempts += 1;
+        console.error(`D1 falló (${this.jobs[0]!.kind}, intento ${this.attempts})`, err);
+        if (this.attempts < MAX_ATTEMPTS) {
+          await this.save();
+          const wait = Math.min(MAX_RETRY_MS, BASE_RETRY_MS * 2 ** (this.attempts - 1));
+          await this.timers.set("persist", Date.now() + wait);
+          return;
+        }
+        // Un trabajo que nunca entra no puede bloquear a los que vienen detrás.
+        console.error("se descarta un trabajo de D1", JSON.stringify(this.jobs[0]).slice(0, 500));
+      }
+      this.jobs.shift();
+      this.attempts = 0;
+      await this.save();
+    }
+  }
+
+  private async write(job: PersistJob) {
+    switch (job.kind) {
+      case "roundStart":
+        await this.db.batch([
+          ...(job.match ? [matchInsert(this.db, job.match)] : []),
+          roundInsert(this.db, job.round),
+        ]);
+        return;
+      case "roundEnd": {
+        await this.db.batch(roundCloseBatch(this.db, job.round, job.now));
+        for (const ghost of job.ghosts) {
+          const stmts = ghostBatch(this.db, ghost, job.now);
+          if (stmts.length > 0) await this.db.batch(stmts);
+        }
+        return;
+      }
+      case "matchEnd":
+        await this.db.batch(matchEndBatch(this.db, job.match, await this.ratings(job.match)));
+        return;
+    }
+  }
+
+  /** Null si la partida no mueve Elo: no es ranked, o su temporada ya cerró. */
+  private async ratings(match: MatchEnd): Promise<Map<string, Rating> | null> {
+    if (!match.seasonId) return null;
+    const season = await this.db.prepare("SELECT state FROM seasons WHERE id = ?")
+      .bind(match.seasonId).first<{ state: string }>();
+    if (season?.state !== "active") return null;
+
+    const ids = match.players.map((p) => p.userId).filter((x): x is string => x !== null);
+    if (ids.length < 2) return null;
+    const { results } = await this.db.prepare(
+      `SELECT user_id, rating, placements_left FROM elo_ratings
+        WHERE season_id = ? AND user_id IN (${ids.map(() => "?").join(",")})`,
+    ).bind(match.seasonId, ...ids)
+      .all<{ user_id: string; rating: number; placements_left: number }>();
+    return new Map(results.map((r) => [r.user_id, { rating: r.rating, placementsLeft: r.placements_left }]));
+  }
+
+  private async save() {
+    await this.storage.put(KEY, { jobs: this.jobs, attempts: this.attempts });
+  }
+}

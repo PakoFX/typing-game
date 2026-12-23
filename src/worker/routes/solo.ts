@@ -1,7 +1,6 @@
-import { MAX_GHOST_BYTES } from "../../shared/ghost";
+import { decodeGhost, MAX_GHOST_BYTES } from "../../shared/ghost";
 import { ulid } from "../../shared/ids";
 import { computeAccuracy, computeWpm } from "../../shared/wpm";
-import { utcDay } from "../do/persist";
 import type { Env } from "../index";
 import { fail, json } from "../lib/http";
 import type { SessionUser } from "../lib/session";
@@ -73,12 +72,10 @@ interface SoloBody {
 /**
  * POST /api/solo/result
  *
- * ponytail: aquí SÍ se confía en el cliente. Una carrera en solitario no tiene
- * servidor autoritativo —montar un Durable Object para una persona sería
- * absurdo—, así que el WPM es declarado. Por eso el resultado del solo
- * alimenta el récord personal y el fantasma, pero NUNCA el ranked ni el Elo.
- * Solo se aplican cotas de plausibilidad para que la tabla no se llene de
- * basura evidente.
+ * Aquí SÍ se confía en el cliente. Una carrera en solitario no tiene servidor
+ * autoritativo —montar un Durable Object para una persona sería absurdo—, así
+ * que el WPM es declarado. Por eso solo alimenta lo que es de uno mismo: sus
+ * estadísticas y su fantasma. NUNCA una tabla pública, ni el ranked ni el Elo.
  */
 export async function soloResult(request: Request, env: Env, user: SessionUser | null) {
   let body: SoloBody;
@@ -112,62 +109,60 @@ export async function soloResult(request: Request, env: Env, user: SessionUser |
   const wpm = finished ? computeWpm(phrase.char_len, durationMs) : 0;
   const accuracy = computeAccuracy(charsTyped, errors);
 
+  const ghost = finished ? readGhost(body.ghost, phrase.char_len, durationMs) : null;
+  if (ghost === "invalido") return fail(400, "fantasma_no_valido");
+
   if (!user) return json({ saved: false, wpm, accuracy, reason: "invitado" });
 
   const now = Date.now();
-  const stmts: D1PreparedStatement[] = [
-    env.DB.prepare(
+  await env.DB.prepare(
       `INSERT INTO user_stats (user_id, races, matches, wins, podiums, dnf, best_wpm,
                                sum_wpm, sum_accuracy, chars_typed, time_ms, updated_at)
-       VALUES (?1, 1, 0, 0, 0, ?2, ?3, ?3, ?4, ?5, ?6, ?7)
+       VALUES (?1, 1, 0, 0, 0, ?2, 0, ?3, ?4, ?5, ?6, ?7)
        ON CONFLICT(user_id) DO UPDATE SET
          races        = user_stats.races + 1,
          dnf          = user_stats.dnf + ?2,
-         best_wpm     = MAX(user_stats.best_wpm, ?3),
          sum_wpm      = user_stats.sum_wpm + ?3,
          sum_accuracy = user_stats.sum_accuracy + ?4,
          chars_typed  = user_stats.chars_typed + ?5,
          time_ms      = user_stats.time_ms + ?6,
          updated_at   = ?7`,
-    ).bind(user.id, finished ? 0 : 1, wpm, accuracy, charsTyped, durationMs, now),
-  ];
-
-  if (finished) {
-    stmts.push(
-      env.DB.prepare(
-        `INSERT INTO wpm_board_daily (day, user_id, nickname, best_wpm, races)
-         VALUES (?1, ?2, ?3, ?4, 1)
-         ON CONFLICT(day, user_id) DO UPDATE SET
-           best_wpm = MAX(wpm_board_daily.best_wpm, ?4),
-           races    = wpm_board_daily.races + 1`,
-      ).bind(utcDay(now), user.id, user.username, wpm),
-    );
-  }
-
-  await env.DB.batch(stmts);
+    ).bind(user.id, finished ? 0 : 1, wpm, accuracy, charsTyped, durationMs, now).run();
 
   // El fantasma solo se guarda si mejora el récord: ux_ghost_pb lo garantiza.
   let ghostSaved = false;
-  if (finished && typeof body.ghost === "string" && body.ghost.length > 0) {
-    const raw = Uint8Array.from(atob(body.ghost), (c) => c.charCodeAt(0));
-    if (raw.byteLength <= MAX_GHOST_BYTES) {
-      const res = await env.DB.batch([
-        env.DB.prepare(
-          "UPDATE ghosts SET is_pb = 0 WHERE user_id = ? AND phrase_id = ? AND is_pb = 1 AND wpm < ?",
-        ).bind(user.id, phraseId, wpm),
-        env.DB.prepare(
-          `INSERT INTO ghosts (id, user_id, phrase_id, lang, difficulty, wpm, accuracy, errors,
-                               duration_ms, data, byte_len, is_pb, created_at)
-           SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1, ?12
-            WHERE NOT EXISTS (SELECT 1 FROM ghosts WHERE user_id = ?2 AND phrase_id = ?3 AND is_pb = 1)`,
-        ).bind(
-          ulid(now), user.id, phraseId, phrase.lang, phrase.difficulty,
-          wpm, accuracy, errors, durationMs, raw, raw.byteLength, now,
-        ),
-      ]);
-      ghostSaved = (res[1]?.meta?.changes ?? 0) > 0;
-    }
+  if (ghost) {
+    const res = await env.DB.batch([
+      env.DB.prepare(
+        "UPDATE ghosts SET is_pb = 0 WHERE user_id = ? AND phrase_id = ? AND is_pb = 1 AND wpm < ?",
+      ).bind(user.id, phraseId, wpm),
+      // Privado: `phraseRecords` solo enseña tiempos que midió el servidor.
+      env.DB.prepare(
+        `INSERT INTO ghosts (id, user_id, phrase_id, lang, difficulty, wpm, accuracy, errors,
+                             duration_ms, data, byte_len, is_pb, visibility, created_at)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1, 'private', ?12
+          WHERE NOT EXISTS (SELECT 1 FROM ghosts WHERE user_id = ?2 AND phrase_id = ?3 AND is_pb = 1)`,
+      ).bind(
+        ulid(now), user.id, phraseId, phrase.lang, phrase.difficulty,
+        wpm, accuracy, errors, durationMs, ghost, ghost.byteLength, now,
+      ),
+    ]);
+    ghostSaved = (res[1]?.meta?.changes ?? 0) > 0;
   }
 
   return json({ saved: true, wpm, accuracy, finished, ghostSaved });
+}
+
+/** Decodifica el fantasma y comprueba que cuadre con el resultado declarado. */
+function readGhost(raw: unknown, chars: number, durationMs: number): Uint8Array | null | "invalido" {
+  if (typeof raw !== "string" || raw.length === 0) return null;
+  try {
+    const bytes = Uint8Array.from(atob(raw), (c) => c.charCodeAt(0));
+    if (bytes.byteLength > MAX_GHOST_BYTES) return null; // demasiado largo: vale el resultado, sin fantasma
+    const run = decodeGhost(bytes);
+    const last = run.charTimes[run.charTimes.length - 1] ?? 0;
+    return run.charTimes.length === chars && last <= durationMs + 1 ? bytes : "invalido";
+  } catch {
+    return "invalido";
+  }
 }

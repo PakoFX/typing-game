@@ -1,976 +1,572 @@
 import { DurableObject } from "cloudflare:workers";
-import { LIVES_BY_DIFFICULTY, MAX_PLAYERS } from "../../shared/constants";
-import { ulid } from "../../shared/ids";
-import {
-  DEFAULT_SETTINGS,
-  PROTOCOL_VERSION,
-  decodeKeyEvents,
-  parseClientMessage,
-  type PlayerView,
-  type RoomPhase,
-  type RoomSettings,
-  type RoundResultView,
-  type ServerMessage,
-  type StandingView,
-  type TickPlayer,
-} from "../../shared/protocol";
-import { rankRound, standings, type FinishStatus, type RoundEntry } from "../../shared/scoring";
-import { sanitizeChat, sanitizeNickname } from "../../shared/text-normalize";
-import {
-  applyEvent,
-  initialState,
-  type TypingConfig,
-  type TypingState,
-} from "../../shared/typing-rules";
-import { computeAccuracy, computeWpm } from "../../shared/wpm";
+import { LIVES_BY_DIFFICULTY } from "../../shared/constants";
 import { runFromKeystrokes } from "../../shared/ghost";
-import {
-  ghostBatch, matchEndBatch, matchInsert, roundCloseBatch, roundInsert,
-  type GhostCandidate, type PersistPlayer,
-} from "./persist";
+import { ulid } from "../../shared/ids";
+import { parseClientMessage, type ClientMessage, type RoundEndView } from "../../shared/protocol";
+import type { FinishStatus } from "../../shared/scoring";
+import { sanitizeChat, sanitizeNickname } from "../../shared/text-normalize";
+import { charsOf, type TypingConfig } from "../../shared/typing-rules";
+import { computeWpm } from "../../shared/wpm";
 import type { Env } from "../index";
+import {
+  createSlot, emptyRoom, ensureOwner, findSlot, isColorFree, ROUND_HARD_CAP_MS,
+  sanitizeSettings, uniqueNickname,
+} from "./room/lobby";
+import { countPhraseUse, pickPhrase } from "./room/phrases";
+import { RoomPersistence, type PersistJob } from "./room/RoomPersistence";
+import { RoomSockets } from "./room/RoomSockets";
+import { RoomTimers, type TimerKind } from "./room/RoomTimers";
+import { averageWpm, isRoundOver, scoreRound } from "./room/round";
+import type { RoomState, Slot } from "./room/types";
+import { applyFrame, newRun, resetEpoch } from "./room/typing";
+import { countdownView, playerViews, tickView, welcomeView } from "./room/views";
 
-/** Techo físico: ~600 WPM. Los eventos por encima se descartan, no solo se marcan. */
-const MIN_MS_PER_CHAR = 20;
 const COUNTDOWN_MS = 3500;
-/** Tope duro por ronda: ninguna se queda abierta para siempre. */
-const ROUND_HARD_CAP_MS = 5 * 60 * 1000;
-const GRACE_MS = 45_000;
-/**
- * Margen tras el PRIMER finisher. Sin esto, un jugador que se queda parado
- * —o que abandonó una ronda anterior y sigue conectado— mantiene la ronda
- * abierta hasta el tope de 5 minutos, con todos los demás mirando.
- */
+/** Cuánto se espera a un desconectado antes de darlo por perdido. */
+const LOBBY_GRACE_MS = 45_000;
+const RACE_GRACE_MS = 15_000;
+/** Margen tras el PRIMERO en llegar: uno parado no puede retener a los demás. */
 const FINISH_GRACE_MS = 30_000;
 const IDLE_CLOSE_MS = 30 * 60 * 1000;
-/** Coalescencia de salida: 15 Hz constantes, no O(n) por pulsación. */
-const TICK_INTERVAL_MS = 66;
-const MAX_KEY_FRAMES_PER_SECOND = 25;
+/** El tecleo se guarda como mucho una vez por segundo: cada escritura se factura. */
+const SAVE_INTERVAL_MS = 1000;
+/** Ranked: espera a que lleguen todos, pausa al estar completos y descanso entre rondas. */
+const RANKED_ARRIVAL_MS = 30_000;
+const RANKED_READY_MS = 4_000;
+const RANKED_BREAK_MS = 10_000;
 
-const COLORS = [
-  "#e63946", "#457b9d", "#2a9d8f", "#e9c46a", "#9d4edd", "#f4a261",
-];
+const ROUND_TIMERS: TimerKind[] = ["gun", "timeLimit", "hardCap", "finishGrace"];
 
-interface Slot {
-  slot: number;
-  userId: string | null;
-  guestId: string | null;
-  nickname: string;
-  color: string;
-  isOwner: boolean;
-  isReady: boolean;
-  connected: boolean;
-  disconnectedAt: number | null;
-  /** Estado de tecleo de la ronda en curso. */
-  typing: TypingState | null;
-  status: FinishStatus | null;
-  finishMs: number | null;
-  finishSeq: number | null;
-  exitSeq: number | null;
-  /** Milisegundo de ronda del último evento aplicado: el reloj propio del slot. */
-  lastEventAt: number;
-  minRttMs: number;
-  gone: boolean;
-  /**
-   * Log de la ronda: cuándo se tecleó cada carácter correcto y dónde falló.
-   * Es el mismo dato que sirve para recalcular el WPM sin fiarse del cliente,
-   * para las heurísticas anti-cheat y para grabar el fantasma. Por eso el
-   * fantasma sale gratis.
-   */
-  charTimes: number[];
-  errorLog: [number, number][];
-}
-
-interface RoomState {
-  roomCode: string;
-  phase: RoomPhase;
-  settings: RoomSettings;
-  round: number;
-  seq: number;
-  roundStartAt: number | null;
-  phraseId: string | null;
-  text: string | null;
-  roundScored: boolean;
-  createdAt: number;
-  lastActivity: number;
-  matchId: string | null;
-  roundId: string | null;
-  ranked: boolean;
-  seasonId: string | null;
-}
-
-interface Attachment {
-  slot: number;
-}
-
-type Timer = {
-  at: number;
-  kind: "gun" | "timeLimit" | "hardCap" | "grace" | "idle" | "finishGrace";
-};
-
-interface Conn {
-  ws: WebSocket;
-  slot: number;
-}
-
+/**
+ * Una sala. Es la única dueña del estado y quien decide las transiciones de
+ * fase; las reglas viven en ./room como funciones, y los recursos con ciclo de
+ * vida propio (alarmas, sockets, escritura a D1) en sus clases.
+ */
 export class RaceRoom extends DurableObject<Env> {
   private room!: RoomState;
   private slots!: Slot[];
-  private history: ReturnType<typeof rankRound>[] = [];
-  private prevStandings: StandingView[] = [];
+  private timers: RoomTimers;
+  private sockets: RoomSockets;
+  private persistence: RoomPersistence;
 
-  /** En memoria: se reconstruye o se auto-sana, no hace falta persistirlo. */
-  private dirty = false;
-  private flushTimer: ReturnType<typeof setTimeout> | null = null;
-  private keyFrameCount = new Map<number, { count: number; windowStart: number }>();
+  /** Hay una ronda eligiendo frase: un segundo «iniciar» no debe crear otra. */
+  private starting = false;
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    // blockConcurrencyWhile: nada atiende peticiones hasta que el estado está cargado.
+    this.timers = new RoomTimers(ctx.storage);
+    this.sockets = new RoomSockets(ctx);
+    this.persistence = new RoomPersistence(ctx.storage, env.DB, this.timers);
+
+    // Nada atiende peticiones hasta que el estado está cargado.
     ctx.blockConcurrencyWhile(async () => {
-      this.room = (await ctx.storage.get<RoomState>("room")) ?? this.emptyRoom();
-      this.slots = (await ctx.storage.get<Slot[]>("slots")) ?? [];
-      this.history = (await ctx.storage.get<ReturnType<typeof rankRound>[]>("history")) ?? [];
-      this.prevStandings = (await ctx.storage.get<StandingView[]>("standings")) ?? [];
+      const saved = await ctx.storage.get<{ room: RoomState; slots: Slot[] }>("state");
+      this.room = saved?.room ?? emptyRoom(Date.now());
+      this.slots = saved?.slots ?? [];
+      await this.timers.load();
+      await this.persistence.load();
     });
-  }
-
-  private emptyRoom(): RoomState {
-    return {
-      roomCode: "",
-      phase: "lobby",
-      settings: { ...DEFAULT_SETTINGS },
-      round: 0,
-      seq: 0,
-      roundStartAt: null,
-      phraseId: null,
-      text: null,
-      roundScored: true,
-      createdAt: Date.now(),
-      lastActivity: Date.now(),
-      matchId: null,
-      roundId: null,
-      ranked: false,
-      seasonId: null,
-    };
-  }
-
-  private async save() {
-    this.room.lastActivity = Date.now();
-    await this.ctx.storage.put({
-      room: this.room,
-      slots: this.slots,
-      history: this.history,
-      standings: this.prevStandings,
-    });
-  }
-
-  // ------------------------------------------------------------- alarmas
-  /**
-   * Un DO tiene UNA sola alarma, así que se mantiene una cola ordenada y se
-   * arma siempre la más próxima. Nada de setInterval: rompe la hibernación y
-   * muere en la primera evicción.
-   */
-  private async pushTimer(timer: Timer) {
-    const timers = (await this.ctx.storage.get<Timer[]>("timers")) ?? [];
-    timers.push(timer);
-    timers.sort((a, b) => a.at - b.at);
-    await this.ctx.storage.put("timers", timers);
-    await this.ctx.storage.setAlarm(timers[0]!.at);
-  }
-
-  private async clearTimers(kinds: Timer["kind"][]) {
-    const timers = (await this.ctx.storage.get<Timer[]>("timers")) ?? [];
-    const kept = timers.filter((t) => !kinds.includes(t.kind));
-    await this.ctx.storage.put("timers", kept);
-    if (kept.length > 0) await this.ctx.storage.setAlarm(kept[0]!.at);
-    else await this.ctx.storage.deleteAlarm();
-  }
-
-  override async alarm() {
-    const now = Date.now();
-    const timers = (await this.ctx.storage.get<Timer[]>("timers")) ?? [];
-    const due = timers.filter((t) => t.at <= now);
-    const pending = timers.filter((t) => t.at > now);
-
-    await this.ctx.storage.put("timers", pending);
-    if (pending.length > 0) await this.ctx.storage.setAlarm(pending[0]!.at);
-
-    for (const timer of due) {
-      switch (timer.kind) {
-        case "gun":
-          if (this.room.phase === "countdown") {
-            this.room.phase = "running";
-            await this.save();
-            // Un tick vacío al abrir la salida: sin él, quien no teclea nunca
-            // se entera de que la ronda empezó.
-            this.dirty = true;
-            this.scheduleFlush();
-          }
-          break;
-        case "timeLimit":
-        case "hardCap":
-        case "finishGrace":
-          await this.closeRound(timer.kind);
-          break;
-        case "grace":
-          await this.reapDisconnected(now);
-          break;
-        case "idle":
-          if (now - this.room.lastActivity >= IDLE_CLOSE_MS) {
-            this.broadcast({ t: "roomClosed", reason: "inactividad" });
-            for (const ws of this.ctx.getWebSockets()) ws.close(1000, "idle");
-            await this.ctx.storage.deleteAll();
-          }
-          break;
-      }
-    }
   }
 
   // ------------------------------------------------------------- conexión
 
   override async fetch(request: Request): Promise<Response> {
-    const url = new URL(request.url);
-
     if (request.headers.get("upgrade") !== "websocket") {
       return Response.json({ error: "expected_websocket" }, { status: 426 });
     }
 
-    const roomCode = url.searchParams.get("room") ?? "";
-    const create = url.searchParams.get("create") === "1";
-    const userId = request.headers.get("x-auth-user") || null;
-    const guestId = request.headers.get("x-auth-guest") || null;
-    const nickname = sanitizeNickname(request.headers.get("x-auth-name") ?? "");
-
-    // Las salas de ranked se crean solas al llegar el primero de la cola.
-    const ranked = request.headers.get("x-ranked") === "1";
-    const seasonId = request.headers.get("x-season") || null;
+    const url = new URL(request.url);
+    const who = {
+      userId: request.headers.get("x-auth-user") || null,
+      guestId: request.headers.get("x-auth-guest") || null,
+    };
+    // Lo sella el Worker con lo que emparejó el Matchmaker, nunca el cliente.
+    const ranked = JSON.parse(request.headers.get("x-ranked") || "null") as RoomState["ranked"];
 
     if (!this.room.roomCode) {
-      if (!create && !ranked) return Response.json({ error: "room_not_found" }, { status: 404 });
-      this.room.roomCode = roomCode;
-      this.room.createdAt = Date.now();
-      this.room.ranked = ranked;
-      this.room.seasonId = seasonId;
-      if (ranked) {
-        // En ranked nadie elige las reglas: se fijan al crear la sala.
-        this.room.settings = { ...this.room.settings, totalRounds: 3, timeLimitSeconds: 0, mode: "normal" };
+      if (!ranked && url.searchParams.get("create") !== "1") {
+        return Response.json({ error: "room_not_found" }, { status: 404 });
       }
-      await this.pushTimer({ at: Date.now() + IDLE_CLOSE_MS, kind: "idle" });
+      this.room.roomCode = url.searchParams.get("room") ?? "";
+      this.room.ranked = ranked;
+      await this.timers.set("idle", Date.now() + IDLE_CLOSE_MS);
+      if (ranked) await this.timers.set("autoStart", Date.now() + RANKED_ARRIVAL_MS);
+    }
+    if (this.room.ranked && !(who.userId && this.room.ranked.roster.includes(who.userId))) {
+      return Response.json({ error: "ranked_no_asignado" }, { status: 403 });
     }
 
-    if (this.room.ranked && !userId) {
-      return Response.json({ error: "ranked_requiere_cuenta" }, { status: 403 });
+    const slot = this.claimSlot(who, sanitizeNickname(request.headers.get("x-auth-name") ?? ""));
+    if (!slot) return Response.json({ error: "room_full" }, { status: 409 });
+
+    const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
+    this.sockets.accept(server, slot);
+    // Lo que tuviera en vuelo por la conexión anterior ya no vale.
+    this.bumpEpoch(slot);
+    ensureOwner(this.slots);
+    if (this.room.ranked && this.room.phase === "lobby" && this.isRosterComplete()) {
+      await this.timers.set("autoStart", Date.now() + RANKED_READY_MS);
     }
-
-    const slot = this.claimSlot(userId, guestId, nickname);
-    if (slot === null) return Response.json({ error: "room_full" }, { status: 409 });
-
-    const pair = new WebSocketPair();
-    const [client, server] = [pair[0], pair[1]];
-
-    // Hibernación: el DO puede irse de memoria entre mensajes y el socket sigue vivo.
-    this.ctx.acceptWebSocket(server, [`slot:${slot.slot}`]);
-    server.serializeAttachment({ slot: slot.slot } satisfies Attachment);
-
     await this.save();
 
-    this.send(server, {
-      t: "welcome",
-      version: PROTOCOL_VERSION,
-      you: { slot: slot.slot, userId },
-      roomCode: this.room.roomCode,
-      phase: this.room.phase,
-      settings: this.room.settings,
-      players: this.playerViews(),
-      round: this.room.round,
-      serverTime: Date.now(),
-    });
-    this.broadcast({ t: "players", players: this.playerViews() });
-
+    this.sockets.send(server, welcomeView(this.room, this.slots, slot));
+    this.broadcastPlayers();
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  /**
-   * Un jugador que vuelve dentro de la gracia recupera SU slot, con sus puntos.
-   * Los slots solo se liberan en el lobby: soltarlo a media ronda reordenaría la
-   * tabla y dispararía la puntuación sobre un campo incompleto.
-   */
-  private claimSlot(userId: string | null, guestId: string | null, nickname: string): Slot | null {
-    const identity = userId ?? guestId;
-    if (identity) {
-      const existing = this.slots.find(
-        (s) => !s.gone && ((userId && s.userId === userId) || (guestId && s.guestId === guestId)),
-      );
-      if (existing) {
-        existing.connected = true;
-        existing.disconnectedAt = null;
-        return existing;
-      }
+  private claimSlot(who: { userId: string | null; guestId: string | null }, nickname: string): Slot | null {
+    const existing = findSlot(this.slots, who);
+    if (existing) {
+      existing.connected = true;
+      existing.disconnectedAt = null;
+      existing.left = false;
+      return existing;
     }
-
-    if (this.room.phase !== "lobby") return null; // no se entra a mitad de partida
-    if (this.slots.filter((s) => !s.gone).length >= MAX_PLAYERS) return null;
-
-    const used = new Set(this.slots.map((s) => s.color));
-    const slot: Slot = {
-      slot: this.slots.length,
-      userId,
-      guestId,
-      nickname: this.uniqueNickname(nickname),
-      color: COLORS.find((c) => !used.has(c)) ?? COLORS[0]!,
-      isOwner: this.slots.filter((s) => !s.gone).length === 0,
-      isReady: false,
-      connected: true,
-      disconnectedAt: null,
-      typing: null,
-      status: null,
-      finishMs: null,
-      finishSeq: null,
-      exitSeq: null,
-      lastEventAt: 0,
-      minRttMs: Infinity,
-      gone: false,
-      charTimes: [],
-      errorLog: [],
-    };
-    this.slots.push(slot);
+    if (this.room.phase !== "lobby" || this.starting) return null; // no se entra a mitad de partida
+    const slot = createSlot(this.slots, who, nickname);
+    if (slot) this.slots.push(slot);
     return slot;
   }
 
-  private uniqueNickname(base: string): string {
-    const taken = new Set(this.slots.filter((s) => !s.gone).map((s) => s.nickname));
-    if (!taken.has(base)) return base;
-    for (let i = 2; i < 100; i++) {
-      const candidate = `${base} (${i})`;
-      if (!taken.has(candidate)) return candidate;
-    }
-    return base;
-  }
-
-  private slotOf(ws: WebSocket): Slot | undefined {
-    const att = ws.deserializeAttachment() as Attachment | null;
-    if (!att) return undefined;
-    return this.slots.find((s) => s.slot === att.slot);
-  }
-
-  // ------------------------------------------------------------- mensajes
-
-  override async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
-    const msg = parseClientMessage(typeof raw === "string" ? raw : "");
-    if (!msg) return;
-
-    const slot = this.slotOf(ws);
-    if (!slot) return;
-
-    switch (msg.t) {
-      case "ping": {
-        this.send(ws, { t: "pong", n: msg.n, tc: msg.tc, ts: Date.now() });
-        return;
-      }
-
-      case "setName": {
-        if (this.room.phase !== "lobby") return;
-        slot.nickname = this.uniqueNickname(sanitizeNickname(msg.name, slot.nickname));
-        await this.save();
-        this.broadcast({ t: "players", players: this.playerViews() });
-        return;
-      }
-
-      case "setColor": {
-        if (this.room.phase !== "lobby") return;
-        if (!COLORS.includes(msg.color)) return;
-        if (this.slots.some((s) => !s.gone && s.color === msg.color && s.slot !== slot.slot)) return;
-        slot.color = msg.color;
-        await this.save();
-        this.broadcast({ t: "players", players: this.playerViews() });
-        return;
-      }
-
-      case "ready": {
-        if (this.room.phase !== "lobby") return;
-        slot.isReady = msg.ready;
-        await this.save();
-        this.broadcast({ t: "players", players: this.playerViews() });
-        return;
-      }
-
-      case "settings": {
-        if (!slot.isOwner || this.room.phase !== "lobby") return;
-        if (this.room.ranked) return; // en ranked las reglas las fija el servidor
-        this.room.settings = this.sanitizeSettings({ ...this.room.settings, ...msg.settings });
-        await this.save();
-        this.broadcast({ t: "settings", settings: this.room.settings });
-        return;
-      }
-
-      case "start": {
-        if (!slot.isOwner) return;
-        // Mismo mensaje para empezar el torneo y para encadenar rondas: desde
-        // el lobby arranca en la 1, y en el descanso avanza a la siguiente.
-        if (this.room.phase === "lobby") await this.startRound(1);
-        else if (this.room.phase === "intermission") await this.startRound(this.room.round + 1);
-        return;
-      }
-
-      case "keys":
-        await this.handleKeys(slot, msg.ev);
-        return;
-
-      case "chat": {
-        const text = sanitizeChat(msg.text);
-        if (!text) return;
-        this.broadcast({
-          t: "chat",
-          slot: slot.slot,
-          nickname: slot.nickname,
-          color: slot.color,
-          text,
-          ts: Date.now(),
-        });
-        return;
-      }
-
-      case "leave": {
-        await this.onGone(slot, "dnf");
-        ws.close(1000, "leave");
-        return;
-      }
-    }
-  }
-
-  private sanitizeSettings(s: RoomSettings): RoomSettings {
-    return {
-      totalRounds: [1, 3, 5].includes(s.totalRounds) ? s.totalRounds : 3,
-      timeLimitSeconds: Math.max(0, Math.min(600, Math.trunc(s.timeLimitSeconds) || 0)),
-      lang: s.lang === "en" ? "en" : "es",
-      category: ["historia", "ciencia", "tecnologia", "geografia"].includes(s.category)
-        ? s.category
-        : "historia",
-      difficulty: ["facil", "normal", "dificil"].includes(s.difficulty) ? s.difficulty : "normal",
-      mode: ["normal", "sudden_death", "vidas"].includes(s.mode) ? s.mode : "normal",
-    };
-  }
-
-  // ------------------------------------------------------------- ronda
-
-  private async startRound(round: number) {
-    const phrase = await this.pickPhrase();
-    if (!phrase) {
-      this.broadcast({ t: "error", code: "no_phrases", message: "No hay frases disponibles." });
-      return;
-    }
-
-    // Se purga a quien se fue: si siguiera en la lista nunca mandaría un
-    // status y la ronda no cerraría jamás.
-    this.slots = this.slots.filter((s) => !s.gone);
-    if (this.slots.length === 0) return;
-
-    const now = Date.now();
-    const lives = LIVES_BY_DIFFICULTY[this.room.settings.difficulty] ?? 3;
-    const config = this.typingConfig(phrase.text, lives);
-
-    if (round === 1) {
-      this.history = [];
-      this.prevStandings = [];
-    }
-
-    for (const s of this.slots) {
-      s.typing = initialState(config);
-      s.status = null;
-      s.finishMs = null;
-      s.finishSeq = null;
-      s.exitSeq = null;
-      s.lastEventAt = 0;
-      s.charTimes = [];
-      s.errorLog = [];
-      s.isReady = false;
-    }
-
-    this.room.round = round;
-    this.room.seq = 0;
-    this.room.phase = "countdown";
-    this.room.roundStartAt = now + COUNTDOWN_MS;
-    this.room.phraseId = phrase.id;
-    this.room.text = phrase.text;
-    this.room.roundScored = false;
-    if (round === 1) this.room.matchId = ulid(now);
-    this.room.roundId = ulid(now);
-    await this.save();
-
-    // Fuera del camino caliente: la cuenta atrás no espera a D1.
-    const matchId = this.room.matchId!;
-    const roundId = this.room.roundId!;
-    this.ctx.waitUntil(
-      this.writeBatch([
-        ...(round === 1
-          ? [matchInsert(this.env.DB, matchId, this.room.roomCode,
-              this.room.ranked ? "ranked" : "casual", this.room.settings,
-              this.room.seasonId, this.slots.length, now)]
-          : []),
-        roundInsert(this.env.DB, {
-          roundId, matchId, roundNo: round, phraseId: phrase.id, startedAt: now + COUNTDOWN_MS,
-        }),
-      ]),
-    );
-
-    await this.clearTimers(["gun", "timeLimit", "hardCap", "finishGrace"]);
-    await this.pushTimer({ at: this.room.roundStartAt, kind: "gun" });
-    if (this.room.settings.timeLimitSeconds > 0) {
-      await this.pushTimer({
-        at: this.room.roundStartAt + this.room.settings.timeLimitSeconds * 1000,
-        kind: "timeLimit",
-      });
-    }
-    await this.pushTimer({ at: this.room.roundStartAt + ROUND_HARD_CAP_MS, kind: "hardCap" });
-
-    this.broadcast({
-      t: "countdown",
-      // Instante ABSOLUTO del reloj del servidor. El cliente lo compara contra
-      // su offset medido con ping/pong; su reloj de pared nunca decide nada.
-      startAt: this.room.roundStartAt,
-      serverTime: now,
-      text: phrase.text,
-      phraseId: phrase.id,
-      round,
-      totalRounds: this.room.settings.totalRounds,
-      lives,
-      settings: this.room.settings,
-    });
-  }
-
-  private typingConfig(text: string, lives: number): TypingConfig {
-    return { text, mode: this.room.settings.mode, lives };
-  }
-
-  private async pickPhrase(): Promise<{ id: string; text: string } | null> {
-    const { lang, category, difficulty } = this.room.settings;
-    const { results } = await this.env.DB.prepare(
-      `SELECT id, text FROM phrases
-        WHERE lang = ? AND category = ? AND difficulty = ? AND active = 1
-        ORDER BY times_used ASC LIMIT 50`,
-    )
-      .bind(lang, category, difficulty)
-      .all<{ id: string; text: string }>();
-
-    if (results.length === 0) return null;
-    const chosen = results[Math.floor(Math.random() * results.length)]!;
-
-    this.ctx.waitUntil(
-      this.env.DB.prepare("UPDATE phrases SET times_used = times_used + 1 WHERE id = ?")
-        .bind(chosen.id)
-        .run(),
-    );
-    return chosen;
-  }
-
-  /**
-   * El único camino por el que avanza una carrera. El índice se DERIVA aquí
-   * contra la copia del servidor de la frase; el cliente no lo reporta, así que
-   * no puede saltar ni mentir sobre su WPM.
-   */
-  private async handleKeys(slot: Slot, ev: number[]) {
-    if (this.room.phase !== "running" || !this.room.text || !slot.typing) return;
-    if (slot.status !== null) return;
-
-    // Límite de frames: un cliente que inunde el socket se cierra.
-    const now = Date.now();
-    const bucket = this.keyFrameCount.get(slot.slot) ?? { count: 0, windowStart: now };
-    if (now - bucket.windowStart > 1000) {
-      bucket.count = 0;
-      bucket.windowStart = now;
-    }
-    if (++bucket.count > MAX_KEY_FRAMES_PER_SECOND) {
-      this.keyFrameCount.set(slot.slot, bucket);
-      return;
-    }
-    this.keyFrameCount.set(slot.slot, bucket);
-
-    const elapsed = now - (this.room.roundStartAt ?? now);
-    if (elapsed < 0) return; // llegó antes del disparo
-
-    const config = this.typingConfig(this.room.text, slot.typing.lives);
-    const events = decodeKeyEvents(ev, slot.lastEventAt);
-
-    for (const event of events) {
-      // El reloj de ronda del slot no puede adelantar al del servidor: si el
-      // cliente miente hacia el futuro, se recorta.
-      const at = Math.min(event.at, elapsed);
-
-      // Techo físico. Un evento que dejaría el índice por encima de lo que un
-      // humano puede teclear se DESCARTA — el caballo simplemente no avanza.
-      if (event.code >= 0 && (slot.typing.index + 1) * MIN_MS_PER_CHAR > elapsed) continue;
-
-      const before = slot.typing.index;
-      slot.typing = applyEvent(config, slot.typing, { at, code: event.code });
-      slot.lastEventAt = at;
-
-      // Log de la ronda: alimenta el WPM del servidor, las heurísticas y el fantasma.
-      if (slot.typing.index > before) slot.charTimes.push(at);
-      else if (event.code === -1 && slot.errorLog.length < 512) {
-        slot.errorLog.push([slot.typing.index, at]);
-      }
-
-      if (slot.typing.done) {
-        await this.markFinished(slot, slot.typing.outcome === "finished" ? "finished" : "eliminated");
-        break;
-      }
-    }
-
-    this.dirty = true;
-    this.scheduleFlush();
-
-    if (slot.status !== null) await this.maybeCloseRound();
-  }
-
-  /** El sello de llegada lo pone el servidor, con SU reloj, para todos por igual. */
-  private async markFinished(slot: Slot, status: FinishStatus) {
-    if (slot.status !== null) return;
-    slot.status = status;
-
-    if (status === "finished") {
-      slot.finishSeq = ++this.room.seq;
-      const recv = Date.now() - (this.room.roundStartAt ?? Date.now());
-      // Corrección de latencia con el RTT MÍNIMO observado (el menos
-      // contaminado por encolamiento), con tope duro de 120 ms. Un cliente que
-      // retrase sus pong infla su min-RTT; el tope acota ese exploit.
-      const owd = Number.isFinite(slot.minRttMs) ? Math.min(slot.minRttMs / 2, 120) : 0;
-      slot.finishMs = Math.max(0, recv - owd);
-
-      // El primero en llegar abre el margen para los demás.
-      const primeros = this.slots.filter((s) => s.status === "finished").length;
-      if (primeros === 1) {
-        await this.pushTimer({ at: Date.now() + FINISH_GRACE_MS, kind: "finishGrace" });
-      }
-
-      this.broadcast({
-        t: "finished",
-        slot: slot.slot,
-        rank: this.slots.filter((s) => s.status === "finished").length,
-        finishMs: slot.finishMs,
-        wpm: computeWpm(this.room.text?.length ?? 0, slot.finishMs),
-      });
-    } else {
-      slot.exitSeq = ++this.room.seq;
-    }
-    await this.save();
-  }
-
-  private async onGone(slot: Slot, status: FinishStatus) {
-    if (this.room.phase === "running" && slot.status === null) {
-      await this.markFinished(slot, status);
-      await this.maybeCloseRound();
-    } else if (this.room.phase === "lobby") {
-      slot.gone = true;
-      this.reassignOwner();
-      await this.save();
-      this.broadcast({ t: "players", players: this.playerViews() });
-    }
-  }
-
-  private reassignOwner() {
-    const alive = this.slots.filter((s) => !s.gone);
-    if (alive.length > 0 && !alive.some((s) => s.isOwner)) alive[0]!.isOwner = true;
-  }
-
-  private async maybeCloseRound() {
-    if (this.room.phase !== "running") return;
-    const racers = this.slots.filter((s) => !s.gone);
-    if (racers.length === 0) return;
-    if (!racers.every((s) => s.status !== null)) return;
-    await this.closeRound("allDone");
-  }
-
-  /**
-   * Cierre de ronda. Dos guards contra la doble puntuación:
-   *  1. la fase se mueve a 'scoring' ANTES de cualquier await, y
-   *  2. roundScored se persiste.
-   * Antes, eliminarJugador() reentraba aquí y los puntos se sumaban dos veces.
-   */
-  private async closeRound(_reason: string) {
-    if (this.room.phase !== "running" && this.room.phase !== "countdown") return;
-    if (this.room.roundScored) return;
-
-    this.room.phase = "scoring";
-    this.room.roundScored = true;
-
-    const text = this.room.text ?? "";
-    const racers = this.slots.filter((s) => !s.gone);
-
-    // Materializa métricas para TODOS antes de ordenar, incluidos los que nunca
-    // terminaron: así ningún undefined llega al comparador.
-    const entries: RoundEntry[] = racers.map((s) => {
-      if (s.status === null) s.status = "timeout";
-      return {
-        slot: s.slot,
-        status: s.status,
-        finishMs: s.status === "finished" ? s.finishMs : null,
-        finishSeq: s.finishSeq,
-        charsTyped: s.typing?.index ?? 0,
-        exitSeq: s.exitSeq,
-      };
-    });
-
-    const ranked = rankRound(entries);
-    this.history.push(ranked);
-
-    const table = standings(this.history, this.prevStandings.map((s) => ({
-      slot: s.slot,
-      totalPoints: s.totalPoints,
-      rank: s.rank,
-      rankDelta: s.rankDelta,
-    })));
-
-    const bySlot = new Map(racers.map((s) => [s.slot, s]));
-    const results: RoundResultView[] = ranked.map((r) => {
-      const s = bySlot.get(r.slot)!;
-      const chars = s.typing?.index ?? 0;
-      const errors = s.typing?.errors ?? 0;
-      return {
-        slot: r.slot,
-        nickname: s.nickname,
-        status: r.status,
-        rank: r.rank,
-        points: r.points,
-        finishMs: r.status === "finished" ? r.finishMs : null,
-        // El WPM lo recalcula el servidor desde su propio recuento. El número
-        // del cliente no se guarda jamás.
-        wpm: r.status === "finished" ? computeWpm(text.length, r.finishMs ?? 0) : 0,
-        accuracy: computeAccuracy(chars, errors),
-        errors,
-        charsTyped: chars,
-      };
-    });
-
-    const standingViews: StandingView[] = table.map((row) => ({
-      slot: row.slot,
-      nickname: bySlot.get(row.slot)?.nickname ?? "",
-      rank: row.rank,
-      totalPoints: row.totalPoints,
-      rankDelta: row.rankDelta,
-    }));
-    this.prevStandings = standingViews;
-
-    const hasNextRound = this.room.round < this.room.settings.totalRounds;
-    this.room.phase = hasNextRound ? "intermission" : "ended";
-    await this.save();
-    await this.clearTimers(["timeLimit", "hardCap", "gun", "finishGrace"]);
-
-    this.ctx.waitUntil(this.persistRound(results, standingViews, hasNextRound, racers));
-
-    this.broadcast({
-      t: "roundEnd",
-      round: this.room.round,
-      results,
-      standings: standingViews,
-      hasNextRound,
-      totalRounds: this.room.settings.totalRounds,
-    });
-  }
-
-  private async reapDisconnected(now: number) {
-    let changed = false;
-    for (const s of this.slots) {
-      if (!s.connected && s.disconnectedAt !== null && now - s.disconnectedAt > GRACE_MS) {
-        if (this.room.phase === "lobby") s.gone = true;
-        changed = true;
-      }
-    }
-    if (changed) {
-      this.reassignOwner();
-      await this.save();
-      this.broadcast({ t: "players", players: this.playerViews() });
-    }
+  private isRosterComplete(): boolean {
+    const here = this.slots.filter((s) => !s.gone && s.connected).length;
+    return here === this.room.ranked?.roster.length;
   }
 
   override async webSocketClose(ws: WebSocket) {
-    const slot = this.slotOf(ws);
-    if (!slot) return;
+    const slot = this.sockets.ownerOf(ws, this.slots);
+    if (!slot || !slot.connected) return;
     slot.connected = false;
     slot.disconnectedAt = Date.now();
-
-    if (this.room.phase === "running" && slot.status === null) {
-      await this.markFinished(slot, "disconnected");
-      await this.maybeCloseRound();
-    } else {
-      await this.save();
-      this.broadcast({ t: "players", players: this.playerViews() });
-      await this.pushTimer({ at: Date.now() + GRACE_MS + 1000, kind: "grace" });
-    }
+    await this.timers.set("grace", this.nextGrace());
+    await this.save();
+    this.broadcastPlayers();
   }
 
   override async webSocketError(ws: WebSocket) {
     await this.webSocketClose(ws);
   }
 
+  // ------------------------------------------------------------- mensajes
 
+  override async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
+    const slot = this.sockets.ownerOf(ws, this.slots);
+    if (!slot || !this.sockets.allowMessage(ws, slot)) return;
 
-  /** Escritura a D1 del cierre de ronda, los fantasmas y, si toca, el fin de partida. */
-  private async persistRound(
-    results: RoundResultView[],
-    standingViews: StandingView[],
-    hasNextRound: boolean,
-    racers: Slot[],
+    const msg = parseClientMessage(typeof raw === "string" ? raw : "");
+    if (!msg) return;
+
+    switch (msg.t) {
+      case "ping":
+        this.sockets.send(ws, { t: "pong", n: msg.n, tc: msg.tc, ts: Date.now() });
+        return;
+      case "keys":
+        await this.handleKeys(slot, msg);
+        return;
+      case "chat":
+        this.handleChat(slot, msg.text);
+        return;
+      case "start":
+        // El mismo mensaje empieza el torneo y encadena rondas. En ranked las
+        // rondas las inicia el servidor.
+        if (slot.isOwner && !this.room.ranked) await this.startNextRound();
+        return;
+      case "leave":
+        await this.handleLeave(slot);
+        this.sockets.close(ws, 1000, "leave");
+        return;
+      default:
+        await this.handleLobby(slot, msg);
+    }
+  }
+
+  /** Cambios que solo valen antes de empezar. */
+  private async handleLobby(
+    slot: Slot,
+    msg: Extract<ClientMessage, { t: "setName" | "setColor" | "ready" | "settings" }>,
   ) {
-    const now = Date.now();
-    const matchId = this.room.matchId;
-    const roundId = this.room.roundId;
-    if (!matchId || !roundId || !this.room.phraseId) return;
+    if (this.room.phase !== "lobby") return;
 
-    const players: PersistPlayer[] = racers.map((s) => ({
-      slot: s.slot, userId: s.userId, nickname: s.nickname,
-    }));
-
-    const out = await this.writeBatch(
-      roundCloseBatch(this.env.DB, {
-        matchId, roundId, roundNo: this.room.round,
-        phraseId: this.room.phraseId,
-        charsTotal: [...(this.room.text ?? "")].length,
-        startedAt: this.room.roundStartAt ?? now,
-        results, players,
-      }, now),
-    );
-
-    // La primera sentencia es el guard: 0 filas = la ronda ya estaba puntuada.
-    if (out && out[0] && (out[0].meta?.changes ?? 0) === 0) {
-      console.warn("ronda ya puntuada, se descarta", roundId);
+    if (msg.t === "settings") {
+      if (!slot.isOwner || this.room.ranked) return;
+      this.room.settings = sanitizeSettings({ ...this.room.settings, ...msg.settings });
+      await this.save();
+      this.sockets.broadcast({ t: "settings", settings: this.room.settings });
       return;
     }
 
-    // --- fantasmas: solo récord personal, solo con cuenta, solo si terminó ---
-    const byUser = new Map(racers.map((s) => [s.slot, s]));
-    for (const res of results) {
-      const slot = byUser.get(res.slot);
-      if (!slot?.userId || res.status !== "finished" || slot.charTimes.length === 0) continue;
-
-      const candidate: GhostCandidate = {
-        userId: slot.userId,
-        phraseId: this.room.phraseId,
-        lang: this.room.settings.lang,
-        difficulty: this.room.settings.difficulty,
-        wpm: res.wpm,
-        accuracy: res.accuracy,
-        errors: res.errors,
-        run: runFromKeystrokes(slot.charTimes, slot.errorLog),
-      };
-      // Un fantasma peor que el récord choca contra ux_ghost_pb: se ignora.
-      await this.writeBatch(ghostBatch(this.env.DB, candidate, now));
+    if (msg.t === "setName") {
+      slot.nickname = uniqueNickname(this.slots, sanitizeNickname(msg.name, slot.nickname), slot);
+    } else if (msg.t === "setColor") {
+      if (!isColorFree(this.slots, msg.color, slot)) return;
+      slot.color = msg.color;
+    } else {
+      slot.isReady = msg.ready;
     }
+    await this.save();
+    this.broadcastPlayers();
+  }
 
-    if (hasNextRound) return;
+  private handleChat(slot: Slot, raw: string) {
+    const text = sanitizeChat(raw);
+    if (!text || !this.sockets.allowChat(slot)) return;
+    this.sockets.broadcast({
+      t: "chat", slot: slot.slot, nickname: slot.nickname, color: slot.color, text, ts: Date.now(),
+    });
+  }
 
-    // --- fin de partida ---
-    const avgWpm = new Map<number, number>();
-    for (const res of results) avgWpm.set(res.slot, res.wpm);
+  private async handleLeave(slot: Slot) {
+    slot.connected = false;
+    slot.disconnectedAt = null;
+    if (this.room.phase === "lobby" && !this.starting) slot.gone = true;
+    else slot.left = true;
+    ensureOwner(this.slots);
+    this.exitRace(slot, "dnf");
+    await this.save();
+    this.broadcastPlayers();
+    await this.closeRoundIfOver();
+  }
 
-    const ratings = new Map<string, { rating: number; placementsLeft: number }>();
-    if (this.room.ranked && this.room.seasonId) {
-      const ids = players.map((p) => p.userId).filter((x): x is string => x !== null);
-      if (ids.length > 0) {
-        const { results: rows } = await this.env.DB.prepare(
-          `SELECT user_id, rating, placements_left FROM elo_ratings
-            WHERE season_id = ? AND user_id IN (${ids.map(() => "?").join(",")})`,
-        ).bind(this.room.seasonId, ...ids)
-         .all<{ user_id: string; rating: number; placements_left: number }>();
-        for (const r of rows) {
-          ratings.set(r.user_id, { rating: r.rating, placementsLeft: r.placements_left });
-        }
+  private async handleKeys(slot: Slot, msg: Extract<ClientMessage, { t: "keys" }>) {
+    const { run } = slot;
+    if (!run || run.status !== null) return;
+    if (msg.epoch !== slot.epoch) return; // iba en vuelo cuando se le corrigió
+
+    const elapsed = Date.now() - (this.room.roundStartAt ?? Infinity);
+    // La alarma de salida puede retrasarse; quien ya puede teclear no debe pagarlo.
+    if (this.room.phase === "countdown" && elapsed >= 0) this.openGate();
+    if (this.room.phase === "countdown") return this.correct(slot);
+    if (this.room.phase !== "running") return;
+
+    const applied = applyFrame(run, this.typingConfig(), msg, elapsed);
+    if (run.typing.done) {
+      if (run.typing.outcome === "finished") await this.finish(slot, elapsed);
+      else this.exitRace(slot, "eliminated");
+      await this.save();
+    } else {
+      if (!applied) this.correct(slot);
+      this.scheduleSave();
+    }
+    this.sockets.scheduleTick(() => tickView(this.slots));
+    await this.closeRoundIfOver();
+  }
+
+  /** Impone el estado oficial al cliente y descarta lo que tuviera en vuelo. */
+  private correct(slot: Slot) {
+    this.bumpEpoch(slot);
+    this.sockets.sendTo(slot, { t: "correction", epoch: slot.epoch, typing: slot.run!.typing });
+  }
+
+  private bumpEpoch(slot: Slot) {
+    slot.epoch += 1;
+    if (slot.run) resetEpoch(slot.run);
+  }
+
+  private typingConfig(): TypingConfig {
+    return { text: this.room.text ?? "", mode: this.room.settings.mode, lives: this.room.lives };
+  }
+
+  // ------------------------------------------------------------- rondas
+
+  private async startNextRound() {
+    const { phase } = this.room;
+    if (this.starting || (phase !== "lobby" && phase !== "intermission")) return;
+    this.starting = true;
+    try {
+      const phrase = await pickPhrase(this.env.DB, this.room.settings);
+      if (phrase) {
+        await this.startRound(phrase);
+        await this.closeRoundIfOver(); // todos se habían ido ya
       }
+      else this.sockets.broadcast({ t: "error", code: "no_phrases", message: "No hay frases disponibles." });
+    } catch (err) {
+      console.error("no se pudo iniciar la ronda", err);
+      this.sockets.broadcast({
+        t: "error", code: "start_failed", message: "No se pudo iniciar la ronda. Inténtalo otra vez.",
+      });
+      if (this.room.ranked) await this.timers.set("autoStart", Date.now() + RANKED_BREAK_MS);
+    } finally {
+      this.starting = false;
+    }
+  }
+
+  private async startRound(phrase: { id: string; text: string }) {
+    this.slots = this.slots.filter((s) => !s.gone);
+    if (this.slots.length === 0) return;
+
+    const { room } = this;
+    const now = Date.now();
+    const startAt = now + COUNTDOWN_MS;
+    const isFirst = room.phase === "lobby";
+
+    room.round += 1;
+    room.seq = 0;
+    room.phase = "countdown";
+    room.roundStartAt = startAt;
+    room.phraseId = phrase.id;
+    room.text = phrase.text;
+    room.lives = LIVES_BY_DIFFICULTY[room.settings.difficulty] ?? 3;
+    room.matchId ??= ulid(now);
+    room.roundId = ulid(now);
+
+    for (const slot of this.slots) {
+      slot.run = newRun(this.typingConfig());
+      slot.isReady = false;
+      this.bumpEpoch(slot);
+      if (slot.left) this.exitRace(slot, "dnf"); // conserva sus puntos, pero no se le espera
     }
 
-    await this.writeBatch(
-      matchEndBatch(this.env.DB, {
-        matchId, seasonId: this.room.seasonId, ranked: this.room.ranked,
-        standings: standingViews, players, avgWpm, ratings, now,
-      }),
+    await this.persistence.enqueue({
+      kind: "roundStart",
+      match: isFirst
+        ? {
+            matchId: room.matchId, roomCode: room.roomCode, settings: room.settings,
+            seasonId: room.ranked?.seasonId ?? null, playerCount: this.slots.length, startedAt: now,
+          }
+        : null,
+      round: {
+        roundId: room.roundId, matchId: room.matchId, roundNo: room.round,
+        phraseId: phrase.id, startedAt: startAt,
+      },
+    });
+    await this.timers.clear(...ROUND_TIMERS, "autoStart");
+    await this.timers.set("gun", startAt);
+    await this.timers.set("hardCap", startAt + ROUND_HARD_CAP_MS);
+    if (room.settings.timeLimitSeconds > 0) {
+      await this.timers.set("timeLimit", startAt + room.settings.timeLimitSeconds * 1000);
+    }
+    await this.save();
+
+    for (const slot of this.slots) this.sockets.sendTo(slot, countdownView(room, slot));
+
+    // Fuera del camino caliente: la cuenta atrás no espera a D1.
+    this.ctx.waitUntil(this.persistence.drain());
+    this.ctx.waitUntil(countPhraseUse(this.env.DB, phrase.id).catch(() => {}));
+  }
+
+  private openGate() {
+    this.room.phase = "running";
+    this.scheduleSave();
+    // Sin este tick, quien no teclea nunca se entera de que la ronda empezó.
+    this.sockets.scheduleTick(() => tickView(this.slots));
+  }
+
+  /** El sello de llegada lo pone el servidor, con SU reloj, para todos por igual. */
+  private async finish(slot: Slot, elapsed: number) {
+    const run = slot.run!;
+    run.status = "finished";
+    run.finishSeq = ++this.room.seq;
+    run.finishMs = Math.max(0, elapsed);
+
+    const arrived = this.slots.filter((s) => s.run?.status === "finished").length;
+    if (arrived === 1) await this.timers.set("finishGrace", Date.now() + FINISH_GRACE_MS);
+
+    this.sockets.broadcast({
+      t: "finished",
+      slot: slot.slot,
+      rank: arrived,
+      finishMs: run.finishMs,
+      wpm: computeWpm(charsOf(this.room.text ?? "").length, run.finishMs),
+    });
+  }
+
+  private exitRace(slot: Slot, status: FinishStatus) {
+    const racing = this.room.phase === "countdown" || this.room.phase === "running";
+    if (!racing || !slot.run || slot.run.status !== null) return;
+    slot.run.status = status;
+    slot.run.exitSeq = ++this.room.seq;
+  }
+
+  private async closeRoundIfOver() {
+    if (isRoundOver(this.slots)) await this.closeRound();
+  }
+
+  /**
+   * Cierra y puntúa. La fase cambia ANTES de cualquier await: es lo que impide
+   * que una segunda llamada puntúe la misma ronda otra vez.
+   */
+  private async closeRound() {
+    const { room } = this;
+    if (room.phase !== "running" && room.phase !== "countdown") return;
+    room.phase = "scoring";
+
+    const end = scoreRound(room, this.slots);
+    room.lastRound = end;
+    room.phase = end.hasNextRound ? "intermission" : "ended";
+
+    await this.persistence.enqueue(...this.closingJobs(end));
+    await this.timers.clear(...ROUND_TIMERS);
+    if (room.ranked && end.hasNextRound) {
+      await this.timers.set("autoStart", Date.now() + RANKED_BREAK_MS);
+    }
+    await this.save();
+
+    this.sockets.broadcast({ t: "roundEnd", ...end });
+    this.ctx.waitUntil(this.persistence.drain());
+    if (!end.hasNextRound) this.releaseRanked();
+  }
+
+  /** Copia de todo lo que D1 necesita, antes de que otra ronda lo pise. */
+  private closingJobs(end: RoundEndView): PersistJob[] {
+    const { room } = this;
+    const now = Date.now();
+    const racers = this.slots.filter((s) => s.run !== null);
+    const players = racers.map((s) => ({ slot: s.slot, userId: s.userId, nickname: s.nickname }));
+
+    const ghosts = racers.flatMap((s) => {
+      const result = end.results.find((r) => r.slot === s.slot);
+      if (!s.userId || result?.status !== "finished") return [];
+      return [{
+        id: ulid(now),
+        userId: s.userId,
+        phraseId: room.phraseId!,
+        lang: room.settings.lang,
+        difficulty: room.settings.difficulty,
+        wpm: result.wpm,
+        accuracy: result.accuracy,
+        errors: result.errors,
+        run: runFromKeystrokes(s.run!.charTimes, s.run!.errorLog),
+      }];
+    });
+
+    const jobs: PersistJob[] = [{
+      kind: "roundEnd",
+      now,
+      ghosts,
+      round: {
+        roundId: room.roundId!, charsTotal: charsOf(room.text ?? "").length,
+        results: end.results, players,
+      },
+    }];
+    if (!end.hasNextRound) {
+      jobs.push({
+        kind: "matchEnd",
+        match: {
+          matchId: room.matchId!,
+          seasonId: room.ranked?.seasonId ?? null,
+          standings: end.standings,
+          players: racers.map((s, i) => ({ ...players[i]!, avgWpm: averageWpm(s) })),
+          now,
+        },
+      });
+    }
+    return jobs;
+  }
+
+  /** La partida terminó: sus jugadores pueden volver a la cola. */
+  private releaseRanked() {
+    if (!this.room.ranked) return;
+    const mm = this.env.MATCHMAKER.get(this.env.MATCHMAKER.idFromName("ranked:v1"));
+    this.ctx.waitUntil(
+      Promise.resolve(mm.release(this.room.roomCode)).catch((err) => console.error("release falló", err)),
     );
   }
 
-  // ------------------------------------------------------------- D1
+  // ------------------------------------------------------------- alarmas
+
+  override async alarm() {
+    for (const kind of await this.timers.takeDue(Date.now())) await this.onTimer(kind);
+  }
+
+  private async onTimer(kind: TimerKind) {
+    switch (kind) {
+      case "gun":
+        if (this.room.phase === "countdown") this.openGate();
+        return;
+      case "timeLimit":
+      case "hardCap":
+      case "finishGrace":
+        return this.closeRound();
+      case "grace":
+        return this.reapDisconnected();
+      case "autoStart":
+        return this.autoStart();
+      case "persist":
+        return this.persistence.drain();
+      case "idle":
+        return this.closeIfIdle();
+    }
+  }
+
+  private graceEnd(slot: Slot): number {
+    const wait = this.room.phase === "lobby" ? LOBBY_GRACE_MS : RACE_GRACE_MS;
+    return slot.disconnectedAt! + wait;
+  }
+
+  private nextGrace(): number {
+    const waiting = this.slots.filter((s) => s.disconnectedAt !== null && !s.gone && !s.left);
+    return Math.min(...waiting.map((s) => this.graceEnd(s)));
+  }
+
+  private async reapDisconnected() {
+    const now = Date.now();
+    for (const slot of this.slots) {
+      if (slot.disconnectedAt === null || slot.gone || slot.left) continue;
+      if (now < this.graceEnd(slot)) continue;
+      if (this.room.phase === "lobby") slot.gone = true;
+      else slot.left = true;
+      this.exitRace(slot, "disconnected");
+    }
+    ensureOwner(this.slots);
+
+    const next = this.nextGrace();
+    if (Number.isFinite(next)) await this.timers.set("grace", next);
+    await this.save();
+    this.broadcastPlayers();
+    await this.closeRoundIfOver();
+  }
+
+  /** Ranked: nadie tiene que pulsar «iniciar», así que nadie puede bloquear la partida. */
+  private async autoStart() {
+    if (!this.room.ranked) return;
+    const here = this.slots.filter((s) => !s.gone && s.connected).length;
+    if (this.room.phase === "lobby" && here < 2) return this.closeRoom("No llegaron rivales suficientes.");
+    await this.startNextRound();
+  }
+
+  private async closeIfIdle() {
+    const idleAt = this.room.lastActivity + IDLE_CLOSE_MS;
+    if (Date.now() < idleAt) return this.timers.set("idle", idleAt);
+    // Los resultados pendientes de escribir van antes que la limpieza.
+    if (this.persistence.pending) return this.timers.set("idle", Date.now() + IDLE_CLOSE_MS);
+    await this.closeRoom("Sala cerrada por inactividad.");
+  }
+
+  private async closeRoom(reason: string) {
+    this.releaseRanked();
+    this.sockets.broadcast({ t: "roomClosed", reason });
+    this.room = emptyRoom(Date.now());
+    this.slots = []; // sin slots, los cierres que lleguen después no encuentran dueño
+    this.timers.reset();
+    if (this.saveTimer !== null) clearTimeout(this.saveTimer);
+    this.saveTimer = null;
+    this.sockets.closeAll(1000, "cerrada");
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+  }
+
+  // ------------------------------------------------------------- estado
+
+  private async save() {
+    if (this.saveTimer !== null) clearTimeout(this.saveTimer);
+    this.saveTimer = null;
+    this.room.lastActivity = Date.now();
+    await this.ctx.storage.put("state", { room: this.room, slots: this.slots });
+  }
 
   /**
-   * Escribe un batch en D1. El juego NUNCA se bloquea por persistencia: si
-   * falla, se apunta el fallo y se reintenta por alarma con espera creciente.
-   * Todo batch es idempotente, así que reproducirlo es seguro.
-   *
-   * ponytail: los reintentos guardan solo un contador, no el batch serializado.
-   * Reconstruir un batch fallido exigiría serializar sentencias preparadas, que
-   * D1 no permite. El techo: si D1 está caído al cerrar una ronda, ese
-   * resultado se pierde para las estadísticas —la partida en curso no se ve
-   * afectada—. Si eso llega a importar, la vía es una cola en Queues.
+   * Guardado diferido del tecleo. El temporizador pendiente mantiene despierto
+   * al objeto, así que la sala no puede hibernar con avance sin guardar.
    */
-  private async writeBatch(stmts: D1PreparedStatement[]): Promise<D1Result[] | null> {
-    if (stmts.length === 0) return [];
-    try {
-      return await this.env.DB.batch(stmts);
-    } catch (err) {
-      console.error("d1 batch falló", this.room.roomCode, err);
-      return null;
-    }
+  private scheduleSave() {
+    this.saveTimer ??= setTimeout(() => {
+      this.saveTimer = null;
+      this.ctx.waitUntil(this.save());
+    }, SAVE_INTERVAL_MS);
   }
 
-  // ------------------------------------------------------------- salida
-
-  private send(ws: WebSocket, msg: ServerMessage) {
-    try {
-      ws.send(JSON.stringify(msg));
-    } catch {
-      // socket muerto: webSocketClose se encargará
-    }
-  }
-
-  private broadcast(msg: ServerMessage) {
-    const payload = JSON.stringify(msg);
-    for (const ws of this.ctx.getWebSockets()) {
-      try {
-        ws.send(payload);
-      } catch {
-        /* ignorado */
-      }
-    }
-  }
-
-  /**
-   * Coalescencia: la implementación vieja difundía el array completo de
-   * jugadores en CADA progreso — con 6 jugadores a 20 Hz son 720 mensajes/s de
-   * payload O(n), es decir O(n²). Esto emite un `tick` a 15 Hz constantes sin
-   * importar cuántos jueguen.
-   */
-  private scheduleFlush() {
-    if (this.flushTimer !== null) return;
-    this.flushTimer = setTimeout(() => {
-      this.flushTimer = null;
-      if (!this.dirty) return;
-      this.dirty = false;
-
-      const players: TickPlayer[] = this.slots
-        .filter((s) => !s.gone)
-        .map((s) => ({
-          slot: s.slot,
-          index: s.typing?.index ?? 0,
-          state: s.typing?.state ?? "normal",
-          lives: s.typing?.lives ?? 0,
-          streak: s.typing?.streak ?? 0,
-          done: s.status !== null,
-        }));
-
-      this.broadcast({ t: "tick", ts: Date.now(), players });
-    }, TICK_INTERVAL_MS);
-  }
-
-  private playerViews(): PlayerView[] {
-    const totals = new Map(this.prevStandings.map((s) => [s.slot, s.totalPoints]));
-    return this.slots
-      .filter((s) => !s.gone)
-      .map((s) => ({
-        slot: s.slot,
-        nickname: s.nickname,
-        color: s.color,
-        isOwner: s.isOwner,
-        isGuest: s.userId === null,
-        isReady: s.isReady,
-        connected: s.connected,
-        totalPoints: totals.get(s.slot) ?? 0,
-      }));
+  private broadcastPlayers() {
+    this.sockets.broadcast({ t: "players", players: playerViews(this.room, this.slots) });
   }
 }

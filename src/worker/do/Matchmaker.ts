@@ -1,133 +1,120 @@
 import { DurableObject } from "cloudflare:workers";
-import { MIN_RANKED_PLAYERS } from "../../shared/elo";
 import { roomCode } from "../../shared/ids";
-import type { RoomSettings } from "../../shared/protocol";
 import type { Env } from "../index";
+import { ABSENT_MS, pickGroup, type Waiting } from "./matchmaking";
+
+const TICK_MS = 3_000;
+/** Una partida de 3 rondas no dura más; pasado esto la asignación caduca sola. */
+const MATCH_TTL_MS = 30 * 60_000;
+
+interface Match {
+  code: string;
+  seasonId: string;
+  roster: string[];
+  at: number;
+}
+
+export interface QueueStatus {
+  status: "queued" | "matched" | "idle";
+  roomCode: string | null;
+  waiting: number;
+}
 
 /**
  * Cola de ranked. Un único Durable Object: la cola es un punto de
  * serialización por naturaleza, y para este tamaño de juego un solo hilo sobra.
  *
- * El emparejamiento espera a MIN_RANKED_PLAYERS. Si pasan MAX_WAIT_MS y hay al
- * menos 2, arranca igual — una partida de 2 es peor para el Elo que una de 4,
- * pero una cola eterna es peor que las dos.
+ * Recuerda cada partida hasta que su sala la libera. Eso hace dos cosas: solo
+ * los emparejados pueden entrar a la sala, y nadie juega dos a la vez.
  */
-
-const MAX_WAIT_MS = 45_000;
-const TICK_MS = 3_000;
-const MAX_LOBBY = 6;
-
-/** Ajustes fijos: en ranked nadie elige las reglas. */
-const RANKED_SETTINGS: RoomSettings = {
-  totalRounds: 3,
-  timeLimitSeconds: 0,
-  lang: "es",
-  category: "historia",
-  difficulty: "normal",
-  mode: "normal",
-};
-
-interface Waiting {
-  userId: string;
-  username: string;
-  rating: number;
-  since: number;
-}
-
 export class Matchmaker extends DurableObject<Env> {
   private queue: Waiting[] = [];
+  private matches: Match[] = [];
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     ctx.blockConcurrencyWhile(async () => {
-      this.queue = (await ctx.storage.get<Waiting[]>("queue")) ?? [];
+      const saved = await ctx.storage.get<{ queue: Waiting[]; matches: Match[] }>("state");
+      this.queue = saved?.queue ?? [];
+      this.matches = saved?.matches ?? [];
     });
   }
 
-  private async save() {
-    await this.ctx.storage.put("queue", this.queue);
-    if (this.queue.length > 0) await this.ctx.storage.setAlarm(Date.now() + TICK_MS);
-  }
-
-  /** Entra en la cola. Devuelve el código de sala si ya hay partida. */
-  async join(userId: string, username: string, rating: number): Promise<{
-    status: "queued" | "matched";
-    roomCode?: string;
-    settings?: RoomSettings;
-    position?: number;
-    waiting?: number;
-  }> {
-    if (!this.queue.some((w) => w.userId === userId)) {
-      this.queue.push({ userId, username, rating, since: Date.now() });
+  /** Entra en la cola, o devuelve la partida que ya tenga en curso. */
+  async join(userId: string, rating: number, seasonId: string): Promise<QueueStatus> {
+    const now = Date.now();
+    if (!this.matchOf(userId, now) && !this.queue.some((w) => w.userId === userId)) {
+      this.queue.push({ userId, rating, since: now, seenAt: now });
     }
-
-    const match = this.tryMatch();
-    if (match) {
-      await this.save();
-      return { status: "matched", roomCode: match.code, settings: RANKED_SETTINGS };
-    }
-
+    this.tryMatch(now, seasonId);
     await this.save();
-    return {
-      status: "queued",
-      position: this.queue.findIndex((w) => w.userId === userId) + 1,
-      waiting: this.queue.length,
-    };
+    return this.view(userId, now);
   }
 
+  /** Estado de quien espera. Consultarlo es también su señal de vida. */
+  async status(userId: string): Promise<QueueStatus> {
+    const now = Date.now();
+    const me = this.queue.find((w) => w.userId === userId);
+    if (me) {
+      me.seenAt = now;
+      await this.save();
+    }
+    return this.view(userId, now);
+  }
+
+  /** Sale de la cola. Una partida ya formada no se deshace. */
   async leave(userId: string): Promise<void> {
     this.queue = this.queue.filter((w) => w.userId !== userId);
     await this.save();
   }
 
-  /** Consulta sin entrar en la cola: para pintar el estado mientras se espera. */
-  async status(userId: string): Promise<{ inQueue: boolean; waiting: number; matched: string | null }> {
-    const matched = await this.ctx.storage.get<Record<string, string>>("matched");
-    const code = matched?.[userId] ?? null;
-    if (code) {
-      // Se entrega una sola vez: al leerlo se borra.
-      const rest = { ...matched };
-      delete rest[userId];
-      await this.ctx.storage.put("matched", rest);
-      this.queue = this.queue.filter((w) => w.userId !== userId);
-      await this.save();
-    }
-    return {
-      inQueue: this.queue.some((w) => w.userId === userId),
-      waiting: this.queue.length,
-      matched: code,
-    };
+  /** ¿Puede este usuario entrar a esta sala de ranked? */
+  async authorize(userId: string, code: string): Promise<{ seasonId: string; roster: string[] } | null> {
+    const match = this.matchOf(userId, Date.now());
+    return match?.code === code ? { seasonId: match.seasonId, roster: match.roster } : null;
+  }
+
+  /** La sala terminó o se cerró. */
+  async release(code: string): Promise<void> {
+    this.matches = this.matches.filter((m) => m.code !== code);
+    await this.save();
   }
 
   override async alarm() {
-    const match = this.tryMatch();
-    await this.save();
-    if (match) await this.publish(match);
-  }
-
-  private tryMatch(): { code: string; players: Waiting[] } | null {
     const now = Date.now();
-    const esperandoDemasiado = this.queue.some((w) => now - w.since > MAX_WAIT_MS);
-
-    const suficientes =
-      this.queue.length >= MIN_RANKED_PLAYERS ||
-      (esperandoDemasiado && this.queue.length >= 2);
-    if (!suficientes) return null;
-
-    // Se emparejan los de rating más cercano: ordenar la cola y cortar por
-    // arriba agrupa a los parecidos sin necesidad de ventanas de búsqueda.
-    const ordenada = [...this.queue].sort((a, b) => b.rating - a.rating);
-    const players = ordenada.slice(0, Math.min(MAX_LOBBY, ordenada.length));
-    const code = roomCode();
-
-    this.queue = this.queue.filter((w) => !players.some((p) => p.userId === w.userId));
-    void this.publish({ code, players });
-    return { code, players };
+    this.queue = this.queue.filter((w) => now - w.seenAt <= ABSENT_MS);
+    this.matches = this.matches.filter((m) => now - m.at <= MATCH_TTL_MS);
+    const seasonId = await this.ctx.storage.get<string>("season");
+    if (seasonId) this.tryMatch(now, seasonId);
+    await this.save();
   }
 
-  private async publish(match: { code: string; players: Waiting[] }) {
-    const matched = (await this.ctx.storage.get<Record<string, string>>("matched")) ?? {};
-    for (const p of match.players) matched[p.userId] = match.code;
-    await this.ctx.storage.put("matched", matched);
+  private matchOf(userId: string, now: number): Match | undefined {
+    return this.matches.find((m) => m.roster.includes(userId) && now - m.at <= MATCH_TTL_MS);
+  }
+
+  private tryMatch(now: number, seasonId: string) {
+    void this.ctx.storage.put("season", seasonId);
+    const group = pickGroup(this.queue, now);
+    if (!group) return;
+    const roster = group.map((w) => w.userId);
+    this.queue = this.queue.filter((w) => !roster.includes(w.userId));
+    this.matches.push({ code: roomCode(), seasonId, roster, at: now });
+  }
+
+  private view(userId: string, now: number): QueueStatus {
+    const match = this.matchOf(userId, now);
+    if (match) return { status: "matched", roomCode: match.code, waiting: 0 };
+    const queued = this.queue.some((w) => w.userId === userId);
+    return { status: queued ? "queued" : "idle", roomCode: null, waiting: this.queue.length };
+  }
+
+  private async save() {
+    await this.ctx.storage.put("state", { queue: this.queue, matches: this.matches });
+    // Con la cola vacía no hay nada que vigilar.
+    if (this.queue.length === 0) await this.ctx.storage.deleteAlarm();
+    else if ((await this.ctx.storage.getAlarm()) === null) {
+      await this.ctx.storage.setAlarm(Date.now() + TICK_MS);
+    }
   }
 }

@@ -1,106 +1,86 @@
-import { seasonCarryOver } from "../../shared/elo";
+import { START_RATING } from "../../shared/elo";
 import { ulid } from "../../shared/ids";
 import type { Env } from "../index";
 
 const SEASON_DAYS = 30;
 /** Usuarios por tanda del cierre. D1 no aguanta un UPDATE masivo en 30 s. */
 const PAGE = 500;
+/** `seasonCarryOver` de shared/elo.ts en SQL. Una prueba comprueba que coinciden. */
+const CARRY_OVER_SQL =
+  `MIN(2000, MAX(800, CAST(ROUND(${START_RATING} + (p.rating - ${START_RATING}) * 0.5) AS INTEGER)))`;
 
-/** Crea la primera temporada si no hay ninguna. Idempotente. */
-export async function ensureSeason(env: Env, now = Date.now()): Promise<string | null> {
-  const active = await env.DB.prepare(
-    "SELECT id FROM seasons WHERE state = 'active' LIMIT 1",
-  ).first<{ id: string }>();
+/**
+ * Inserta una temporada activa si no hay ninguna. `ux_seasons_active` garantiza
+ * que dos peticiones simultáneas no puedan crear dos.
+ */
+function insertSeason(env: Env, now: number): D1PreparedStatement {
+  return env.DB.prepare(
+    `INSERT INTO seasons (id, name, starts_at, ends_at, state)
+     SELECT ?1, 'Temporada ' || (COUNT(*) + 1), ?2, ?3, 'active' FROM seasons WHERE true
+     ON CONFLICT DO NOTHING`,
+  ).bind(ulid(now), now, now + SEASON_DAYS * 86_400_000);
+}
+
+/** La temporada activa; la crea si hace falta. */
+export async function ensureSeason(env: Env, now = Date.now()): Promise<string> {
+  const find = () =>
+    env.DB.prepare("SELECT id FROM seasons WHERE state = 'active' LIMIT 1").first<{ id: string }>();
+
+  const active = await find();
   if (active) return active.id;
-
-  const id = ulid(now);
-  const n = await env.DB.prepare("SELECT COUNT(*) AS c FROM seasons").first<{ c: number }>();
-  await env.DB.prepare(
-    `INSERT INTO seasons (id, name, starts_at, ends_at, state) VALUES (?, ?, ?, ?, 'active')`,
-  ).bind(id, `Temporada ${(n?.c ?? 0) + 1}`, now, now + SEASON_DAYS * 86_400_000).run();
-
-  return id;
+  await insertSeason(env, now).run();
+  return (await find())!.id;
 }
 
 /**
- * Cierre de temporada, por tandas con cursor.
+ * Cierre de temporada, por tandas: cada invocación del cron procesa una página
+ * y la siguiente continúa donde se quedó.
  *
- * No puede ser un solo UPDATE: D1 no tiene transacciones largas y tiene un
- * presupuesto de 30 s por sentencia. Cada invocación del cron procesa una
- * página y devuelve; la siguiente continúa donde se quedó.
+ * La temporada nueva se abre en el mismo batch que cierra la vieja. Si se
+ * abriera después, el arrastre de Elo no tendría a dónde escribir.
  */
 export async function rolloverSeasons(env: Env, now = Date.now()): Promise<string> {
-  // Cerrojo: el UPDATE condicional garantiza que solo una invocación toma la
-  // temporada, aunque dos crons se solapen.
-  const due = await env.DB.prepare(
-    "SELECT id, name FROM seasons WHERE state = 'active' AND ends_at < ? LIMIT 1",
-  ).bind(now).first<{ id: string; name: string }>();
-
-  if (due) {
-    const taken = await env.DB.prepare(
-      "UPDATE seasons SET state = 'rolling_over' WHERE id = ? AND state = 'active'",
-    ).bind(due.id).run();
-    if ((taken.meta?.changes ?? 0) === 0) return "otra invocación la tomó";
-  }
+  await ensureSeason(env, now);
+  await env.DB.batch([
+    env.DB.prepare("UPDATE seasons SET state = 'rolling_over' WHERE state = 'active' AND ends_at < ?")
+      .bind(now),
+    insertSeason(env, now),
+  ]);
 
   const rolling = await env.DB.prepare(
-    "SELECT id, rollover_cursor FROM seasons WHERE state = 'rolling_over' LIMIT 1",
+    "SELECT id, rollover_cursor FROM seasons WHERE state = 'rolling_over' ORDER BY starts_at LIMIT 1",
   ).first<{ id: string; rollover_cursor: string | null }>();
   if (!rolling) return "nada que cerrar";
 
-  const cursor = rolling.rollover_cursor ?? "";
-  const { results: page } = await env.DB.prepare(
-    `SELECT user_id, rating, matches_played FROM elo_ratings
-      WHERE season_id = ? AND user_id > ? AND placements_left = 0
-      ORDER BY user_id LIMIT ?`,
-  ).bind(rolling.id, cursor, PAGE)
-   .all<{ user_id: string; rating: number; matches_played: number }>();
+  // El rating ya no cambia —una partida que acabe tarde no lo toca—, así que el
+  // orden es estable entre tandas y el puesto es global, no de cada página.
+  const done = Number(rolling.rollover_cursor ?? 0);
+  const page = `SELECT user_id, rating, matches_played,
+                       ROW_NUMBER() OVER (ORDER BY rating DESC, user_id) AS place
+                  FROM elo_ratings WHERE season_id = ?1 AND placements_left = 0
+                 ORDER BY place LIMIT ?2 OFFSET ?3`;
 
-  if (page.length === 0) {
-    // Terminado: se archiva la clasificación y arranca la siguiente temporada.
-    await env.DB.prepare("UPDATE seasons SET state = 'closed' WHERE id = ?").bind(rolling.id).run();
-    const next = await ensureSeason(env, now);
-    return `temporada ${rolling.id} cerrada, sigue ${next}`;
-  }
+  const [archived] = await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO season_final_standings (season_id, user_id, rank, rating, matches)
+       SELECT ?1, user_id, place, rating, matches_played FROM (${page}) WHERE true
+       ON CONFLICT(season_id, user_id) DO NOTHING
+       RETURNING user_id`,
+    ).bind(rolling.id, PAGE, done),
+    env.DB.prepare(
+      `INSERT INTO elo_ratings (season_id, user_id, rating, peak_rating, placements_left, updated_at)
+       SELECT s.id, p.user_id, ${CARRY_OVER_SQL}, ${CARRY_OVER_SQL}, 5, ?4
+         FROM (${page}) p JOIN seasons s ON s.state = 'active' WHERE true
+       ON CONFLICT(season_id, user_id) DO NOTHING`,
+    ).bind(rolling.id, PAGE, done, now),
+    env.DB.prepare("UPDATE seasons SET rollover_cursor = ? WHERE id = ?")
+      .bind(String(done + PAGE), rolling.id),
+  ]);
 
-  // El puesto se calcula una vez y se archiva; recalcularlo después exigiría
-  // conservar la tabla viva de una temporada ya cerrada.
-  const ranked = [...page].sort((a, b) => b.rating - a.rating);
-  const { results: above } = await env.DB.prepare(
-    "SELECT COUNT(*) AS c FROM season_final_standings WHERE season_id = ?",
-  ).bind(rolling.id).all<{ c: number }>();
-  const offset = above[0]?.c ?? 0;
-
-  const nextSeason = await env.DB.prepare(
-    "SELECT id FROM seasons WHERE state = 'active' LIMIT 1",
-  ).first<{ id: string }>();
-
-  const stmts: D1PreparedStatement[] = [];
-  ranked.forEach((row, i) => {
-    stmts.push(
-      env.DB.prepare(
-        `INSERT INTO season_final_standings (season_id, user_id, rank, rating, matches)
-         VALUES (?, ?, ?, ?, ?) ON CONFLICT(season_id, user_id) DO NOTHING`,
-      ).bind(rolling.id, row.user_id, offset + i + 1, row.rating, row.matches_played),
-    );
-
-    if (nextSeason) {
-      stmts.push(
-        env.DB.prepare(
-          `INSERT INTO elo_ratings (season_id, user_id, rating, peak_rating, placements_left, updated_at)
-           VALUES (?, ?, ?, ?, 5, ?) ON CONFLICT(season_id, user_id) DO NOTHING`,
-        ).bind(nextSeason.id, row.user_id, seasonCarryOver(row.rating), seasonCarryOver(row.rating), now),
-      );
-    }
-  });
-
-  const last = page[page.length - 1]!.user_id;
-  stmts.push(
-    env.DB.prepare("UPDATE seasons SET rollover_cursor = ? WHERE id = ?").bind(last, rolling.id),
-  );
-
-  await env.DB.batch(stmts);
-  return `procesados ${page.length} jugadores de ${rolling.id}`;
+  const count = archived!.results.length;
+  if (count > 0) return `procesados ${count} jugadores de ${rolling.id}`;
+  await env.DB.prepare("UPDATE seasons SET state = 'closed' WHERE id = ?").bind(rolling.id).run();
+  return `temporada ${rolling.id} cerrada`;
 }
 
 /** Limpieza: sesiones caducadas y tablas diarias antiguas. */

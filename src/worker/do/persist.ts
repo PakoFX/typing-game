@@ -1,4 +1,6 @@
-import { computeEloDeltas, type EloPlayer } from "../../shared/elo";
+import {
+  computeEloDeltas, PLACEMENT_MATCHES, START_RATING, type EloPlayer, type EloResult,
+} from "../../shared/elo";
 import { encodeGhost, MAX_GHOST_BYTES, type GhostRun } from "../../shared/ghost";
 import { ulid } from "../../shared/ids";
 import type { RoomSettings, RoundResultView, StandingView } from "../../shared/protocol";
@@ -19,13 +21,27 @@ export interface PersistPlayer {
   nickname: string;
 }
 
-export interface RoundPersist {
+export interface MatchStart {
   matchId: string;
+  roomCode: string;
+  settings: RoomSettings;
+  /** No nulo solo en ranked. */
+  seasonId: string | null;
+  playerCount: number;
+  startedAt: number;
+}
+
+export interface RoundStart {
   roundId: string;
+  matchId: string;
   roundNo: number;
   phraseId: string;
-  charsTotal: number;
   startedAt: number;
+}
+
+export interface RoundPersist {
+  roundId: string;
+  charsTotal: number;
   results: RoundResultView[];
   players: PersistPlayer[];
 }
@@ -35,16 +51,7 @@ export function utcDay(ts: number): string {
   return new Date(ts).toISOString().slice(0, 10);
 }
 
-export function matchInsert(
-  db: D1Database,
-  matchId: string,
-  roomCode: string,
-  mode: "solo" | "casual" | "ranked",
-  settings: RoomSettings,
-  seasonId: string | null,
-  playerCount: number,
-  startedAt: number,
-): D1PreparedStatement {
+export function matchInsert(db: D1Database, m: MatchStart): D1PreparedStatement {
   return db
     .prepare(
       `INSERT INTO matches (id, room_code, mode, life_mode, lang, category, difficulty,
@@ -53,38 +60,32 @@ export function matchInsert(
        ON CONFLICT(id) DO NOTHING`,
     )
     .bind(
-      matchId, roomCode, mode, settings.mode, settings.lang, settings.category,
-      settings.difficulty, settings.timeLimitSeconds, settings.totalRounds,
-      seasonId, playerCount, startedAt,
+      m.matchId, m.roomCode, m.seasonId ? "ranked" : "casual", m.settings.mode, m.settings.lang,
+      m.settings.category, m.settings.difficulty, m.settings.timeLimitSeconds,
+      m.settings.totalRounds, m.seasonId, m.playerCount, m.startedAt,
     );
 }
 
-export function roundInsert(
-  db: D1Database,
-  p: { roundId: string; matchId: string; roundNo: number; phraseId: string; startedAt: number },
-): D1PreparedStatement {
+export function roundInsert(db: D1Database, r: RoundStart): D1PreparedStatement {
   return db
     .prepare(
       `INSERT INTO match_rounds (id, match_id, round_no, phrase_id, started_at)
        VALUES (?, ?, ?, ?, ?)
        ON CONFLICT(id) DO NOTHING`,
     )
-    .bind(p.roundId, p.matchId, p.roundNo, p.phraseId, p.startedAt);
+    .bind(r.roundId, r.matchId, r.roundNo, r.phraseId, r.startedAt);
 }
 
 /**
- * Cierre de ronda. La primera sentencia es el guard: si `scored_at` ya estaba
- * puesto, no toca filas — y como el llamador comprueba `meta.changes`, el
- * batch entero se descarta en vez de duplicar puntos.
+ * Cierre de ronda. Cada incremento exige que la ronda siga sin puntuar, y la
+ * marca `scored_at` se pone al FINAL del batch. Como el batch es atómico,
+ * repetirlo no suma dos veces.
  */
 export function roundCloseBatch(db: D1Database, r: RoundPersist, now: number): D1PreparedStatement[] {
   const byUser = new Map(r.players.map((p) => [p.slot, p.userId]));
   const day = utcDay(now);
 
-  const stmts: D1PreparedStatement[] = [
-    db.prepare("UPDATE match_rounds SET scored_at = ?, ended_at = ? WHERE id = ? AND scored_at IS NULL")
-      .bind(now, now, r.roundId),
-  ];
+  const stmts: D1PreparedStatement[] = [];
 
   for (const res of r.results) {
     const userId = byUser.get(res.slot) ?? null;
@@ -110,7 +111,8 @@ export function roundCloseBatch(db: D1Database, r: RoundPersist, now: number): D
       db.prepare(
         `INSERT INTO user_stats (user_id, races, matches, wins, podiums, dnf, best_wpm,
                                  sum_wpm, sum_accuracy, chars_typed, time_ms, updated_at)
-         VALUES (?1, 1, 0, 0, 0, ?2, ?3, ?3, ?4, ?5, ?6, ?7)
+         SELECT ?1, 1, 0, 0, 0, ?2, ?3, ?3, ?4, ?5, ?6, ?7
+          WHERE EXISTS (SELECT 1 FROM match_rounds WHERE id = ?8 AND scored_at IS NULL)
          ON CONFLICT(user_id) DO UPDATE SET
            races        = user_stats.races + 1,
            dnf          = user_stats.dnf + ?2,
@@ -129,6 +131,7 @@ export function roundCloseBatch(db: D1Database, r: RoundPersist, now: number): D
         res.charsTyped,
         res.finishMs ?? 0,
         now,
+        r.roundId,
       ),
     );
 
@@ -136,20 +139,26 @@ export function roundCloseBatch(db: D1Database, r: RoundPersist, now: number): D
       stmts.push(
         db.prepare(
           `INSERT INTO wpm_board_daily (day, user_id, nickname, best_wpm, races)
-           VALUES (?1, ?2, ?3, ?4, 1)
+           SELECT ?1, ?2, ?3, ?4, 1
+            WHERE EXISTS (SELECT 1 FROM match_rounds WHERE id = ?5 AND scored_at IS NULL)
            ON CONFLICT(day, user_id) DO UPDATE SET
              best_wpm = MAX(wpm_board_daily.best_wpm, ?4),
              nickname = ?3,
              races    = wpm_board_daily.races + 1`,
-        ).bind(day, userId, res.nickname, res.wpm),
+        ).bind(day, userId, res.nickname, res.wpm, r.roundId),
       );
     }
   }
 
+  stmts.push(
+    db.prepare("UPDATE match_rounds SET scored_at = ?1, ended_at = ?1 WHERE id = ?2 AND scored_at IS NULL")
+      .bind(now, r.roundId),
+  );
   return stmts;
 }
 
 export interface GhostCandidate {
+  id: string;
   userId: string;
   phraseId: string;
   lang: string;
@@ -171,8 +180,7 @@ export function ghostBatch(db: D1Database, g: GhostCandidate, now: number): D1Pr
   if (bytes.byteLength > MAX_GHOST_BYTES) return [];
 
   return [
-    // Solo desmarca si el nuevo es mejor; si no, el INSERT de abajo chocaría
-    // con el índice único y abortaría el batch — que es justo lo que queremos.
+    // Solo desmarca si el nuevo es mejor; si no, el INSERT de abajo no inserta.
     db.prepare(
       `UPDATE ghosts SET is_pb = 0
         WHERE user_id = ? AND phrase_id = ? AND is_pb = 1 AND wpm < ?`,
@@ -186,91 +194,74 @@ export function ghostBatch(db: D1Database, g: GhostCandidate, now: number): D1Pr
           SELECT 1 FROM ghosts WHERE user_id = ?2 AND phrase_id = ?3 AND is_pb = 1
         )`,
     ).bind(
-      ulid(now), g.userId, g.phraseId, g.lang, g.difficulty, g.wpm, g.accuracy,
+      g.id, g.userId, g.phraseId, g.lang, g.difficulty, g.wpm, g.accuracy,
       g.errors, g.run.durationMs, bytes, bytes.byteLength, now,
     ),
   ];
 }
 
-export interface MatchEndInput {
+export interface Rating {
+  rating: number;
+  placementsLeft: number;
+}
+
+export interface MatchEnd {
   matchId: string;
   seasonId: string | null;
-  ranked: boolean;
   standings: StandingView[];
-  players: PersistPlayer[];
-  avgWpm: Map<number, number>;
-  /** Rating actual por usuario. Vacío si la partida no es ranked. */
-  ratings: Map<string, { rating: number; placementsLeft: number }>;
+  players: (PersistPlayer & { avgWpm: number })[];
   now: number;
 }
 
-export function matchEndBatch(db: D1Database, m: MatchEndInput): D1PreparedStatement[] {
+/**
+ * Fin de partida. Mismo principio que el cierre de ronda: todo exige que la
+ * partida siga abierta, y `ended_at` se marca al final.
+ *
+ * `ratings` es el Elo actual por usuario, o null si la partida no lo mueve.
+ */
+export function matchEndBatch(
+  db: D1Database,
+  m: MatchEnd,
+  ratings: Map<string, Rating> | null,
+): D1PreparedStatement[] {
+  const OPEN = "EXISTS (SELECT 1 FROM matches WHERE id = ?1 AND ended_at IS NULL)";
   const bySlot = new Map(m.players.map((p) => [p.slot, p]));
-  const stmts: D1PreparedStatement[] = [
-    db.prepare("UPDATE matches SET ended_at = ? WHERE id = ? AND ended_at IS NULL")
-      .bind(m.now, m.matchId),
-  ];
+  const elo = ratings ? eloResults(m, ratings) : new Map<number, EloResult>();
+  const stmts: D1PreparedStatement[] = [];
 
-  // --- Elo, solo en ranked y solo entre jugadores con cuenta ---
-  const eloBySlot = new Map<number, { before: number; after: number; delta: number; k: number }>();
-
-  if (m.ranked && m.seasonId) {
-    const input: (EloPlayer & { slot: number })[] = [];
-    for (const s of m.standings) {
-      const p = bySlot.get(s.slot);
-      if (!p?.userId) continue;
-      const cur = m.ratings.get(p.userId) ?? { rating: 1200, placementsLeft: 10 };
-      input.push({ userId: p.userId, rating: cur.rating, rank: s.rank, placementsLeft: cur.placementsLeft, slot: s.slot });
-    }
-
-    const results = computeEloDeltas(input);
-    for (let i = 0; i < results.length; i++) {
-      const r = results[i]!;
-      const slot = input[i]!.slot;
-      eloBySlot.set(slot, { before: r.rating, after: r.after, delta: r.delta, k: r.k });
-
-      // elo_history va PRIMERO: su índice único (match_id, user_id) hace que un
-      // batch reproducido aborte antes de tocar el rating.
-      stmts.push(
-        db.prepare(
-          `INSERT INTO elo_history (id, season_id, user_id, match_id, before, after, delta, k_factor, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).bind(ulid(m.now), m.seasonId, r.userId, m.matchId, r.rating, r.after, r.delta, r.k, m.now),
-      );
-
-      const standing = m.standings.find((s) => s.slot === slot)!;
-      stmts.push(
-        db.prepare(
-          `INSERT INTO elo_ratings (season_id, user_id, rating, peak_rating, matches_played,
-                                    wins, podiums, placements_left, updated_at)
-           VALUES (?1, ?2, ?3, ?3, 1, ?4, ?5, ?6, ?7)
-           ON CONFLICT(season_id, user_id) DO UPDATE SET
-             -- Forma aditiva, no absoluta: dos partidas concurrentes componen
-             -- en vez de pisarse.
-             rating          = elo_ratings.rating + ?8,
-             peak_rating     = MAX(elo_ratings.peak_rating, elo_ratings.rating + ?8),
-             matches_played  = elo_ratings.matches_played + 1,
-             wins            = elo_ratings.wins + ?4,
-             podiums         = elo_ratings.podiums + ?5,
-             placements_left = MAX(0, elo_ratings.placements_left - 1),
-             updated_at      = ?7`,
-        ).bind(
-          m.seasonId, r.userId, r.after,
-          standing.rank === 1 ? 1 : 0,
-          standing.rank <= 3 ? 1 : 0,
-          Math.max(0, (m.ratings.get(r.userId)?.placementsLeft ?? 10) - 1),
-          m.now,
-          r.delta,
-        ),
-      );
-    }
-  }
-
-  // --- resultado final y estadísticas de torneo ---
   for (const s of m.standings) {
     const p = bySlot.get(s.slot);
     if (!p) continue;
-    const elo = eloBySlot.get(s.slot);
+    const e = elo.get(s.slot);
+    const won = s.rank === 1 ? 1 : 0;
+    const podium = s.rank <= 3 ? 1 : 0;
+
+    if (e) {
+      stmts.push(
+        db.prepare(
+          `INSERT INTO elo_history (id, season_id, user_id, match_id, before, after, delta, k_factor, created_at)
+           SELECT ?2, ?3, ?4, ?1, ?5, ?6, ?7, ?8, ?9 WHERE ${OPEN}`,
+        ).bind(m.matchId, ulid(m.now), m.seasonId, e.userId, e.rating, e.after, e.delta, e.k, m.now),
+        db.prepare(
+          `INSERT INTO elo_ratings (season_id, user_id, rating, peak_rating, matches_played,
+                                    wins, podiums, placements_left, updated_at)
+           SELECT ?2, ?3, ?4, ?4, 1, ?5, ?6, ?7, ?8 WHERE ${OPEN}
+           ON CONFLICT(season_id, user_id) DO UPDATE SET
+             -- Forma aditiva, no absoluta: dos partidas concurrentes componen
+             -- en vez de pisarse.
+             rating          = elo_ratings.rating + ?9,
+             peak_rating     = MAX(elo_ratings.peak_rating, elo_ratings.rating + ?9),
+             matches_played  = elo_ratings.matches_played + 1,
+             wins            = elo_ratings.wins + ?5,
+             podiums         = elo_ratings.podiums + ?6,
+             placements_left = MAX(0, elo_ratings.placements_left - 1),
+             updated_at      = ?8`,
+        ).bind(
+          m.matchId, m.seasonId, e.userId, e.after, won, podium,
+          Math.max(0, e.placementsLeft - 1), m.now, e.delta,
+        ),
+      );
+    }
 
     stmts.push(
       db.prepare(
@@ -279,9 +270,8 @@ export function matchEndBatch(db: D1Database, m: MatchEndInput): D1PreparedState
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(match_id, slot) DO NOTHING`,
       ).bind(
-        m.matchId, s.slot, p.userId, p.nickname, s.rank, s.totalPoints,
-        m.avgWpm.get(s.slot) ?? 0,
-        elo?.before ?? null, elo?.after ?? null, elo?.delta ?? null,
+        m.matchId, s.slot, p.userId, p.nickname, s.rank, s.totalPoints, p.avgWpm,
+        e?.rating ?? null, e?.after ?? null, e?.delta ?? null,
       ),
     );
 
@@ -290,16 +280,32 @@ export function matchEndBatch(db: D1Database, m: MatchEndInput): D1PreparedState
         db.prepare(
           `INSERT INTO user_stats (user_id, races, matches, wins, podiums, dnf, best_wpm,
                                    sum_wpm, sum_accuracy, chars_typed, time_ms, updated_at)
-           VALUES (?1, 0, 1, ?2, ?3, 0, 0, 0, 0, 0, 0, ?4)
+           SELECT ?2, 0, 1, ?3, ?4, 0, 0, 0, 0, 0, 0, ?5 WHERE ${OPEN}
            ON CONFLICT(user_id) DO UPDATE SET
              matches    = user_stats.matches + 1,
-             wins       = user_stats.wins + ?2,
-             podiums    = user_stats.podiums + ?3,
-             updated_at = ?4`,
-        ).bind(p.userId, s.rank === 1 ? 1 : 0, s.rank <= 3 ? 1 : 0, m.now),
+             wins       = user_stats.wins + ?3,
+             podiums    = user_stats.podiums + ?4,
+             updated_at = ?5`,
+        ).bind(m.matchId, p.userId, won, podium, m.now),
       );
     }
   }
 
+  stmts.push(
+    db.prepare("UPDATE matches SET ended_at = ? WHERE id = ? AND ended_at IS NULL").bind(m.now, m.matchId),
+  );
   return stmts;
+}
+
+/** Elo por slot. Los invitados no entran: sin cuenta no hay rating. */
+function eloResults(m: MatchEnd, ratings: Map<string, Rating>): Map<number, EloResult> {
+  const slotOf = new Map(m.players.flatMap((p) => (p.userId ? [[p.userId, p.slot] as const] : [])));
+  const input: EloPlayer[] = m.standings.flatMap((s) => {
+    const userId = m.players.find((p) => p.slot === s.slot)?.userId;
+    if (!userId) return [];
+    const { rating, placementsLeft } = ratings.get(userId)
+      ?? { rating: START_RATING, placementsLeft: PLACEMENT_MATCHES };
+    return [{ userId, rating, rank: s.rank, placementsLeft }];
+  });
+  return new Map(computeEloDeltas(input).map((e) => [slotOf.get(e.userId)!, e]));
 }
