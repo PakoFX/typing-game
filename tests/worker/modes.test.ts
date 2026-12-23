@@ -270,3 +270,63 @@ test("una sala guardada por la versión anterior sigue abriendo", async () => {
   const again = await join(code, "Ana");
   expect(again.last("welcome")).toMatchObject({ daily: false, players: [{ nickname: "Ana", isBot: false, mount: "caballo", isOwner: true }] });
 });
+
+describe("correcciones de la revisión", () => {
+  test("volver a media carrera recibe de inmediato los poderes que tenía", async () => {
+    const ana = await join(code, "Ana");
+    await join(code, "Beto");
+    ana.send({ t: "settings", settings: { powers: true } });
+    ana.send({ t: "start" });
+    await ana.wait("countdown");
+    await openGate(code);
+    await inside(code, (r) => { r.slots[0]!.run!.charge = true; });
+    const back = await join(code, "Ana");
+    await until(() => back.last("tick")?.players[0]?.charge, "poder al volver");
+  });
+
+  test("con el límite vencido nadie llega, aunque la alarma se retrase", async () => {
+    const ana = await join(code, "Ana");
+    ana.send({ t: "settings", settings: { timeLimitSeconds: 30 } });
+    ana.send({ t: "addBot", level: "facil" });
+    ana.send({ t: "start" });
+    const cd = await ana.wait("countdown");
+    await inside(code, (r) => { r.slots[1]!.plan = r.slots[1]!.plan.map((_, i, all) => 31_000 * (i + 1) / all.length); });
+    await openGate(code, 40_000);
+    ana.type(cd.text, cd.epoch);
+    const end = await ana.wait("roundEnd");
+    expect(end.results.map((r) => r.status)).not.toContain("finished");
+  });
+
+  test("un bot enlodado se levanta y se le puede volver a frenar", async () => {
+    const ana = await join(code, "Ana");
+    ana.send({ t: "settings", settings: { powers: true } });
+    ana.send({ t: "addBot", level: "facil" });
+    ana.send({ t: "start" });
+    await ana.wait("countdown");
+    await openGate(code, 1_000);
+    for (let i = 0; i < 2; i++) {
+      const seen = ana.inbox.length;
+      await inside(code, (r) => { r.slots[0]!.run!.charge = true; r.room.roundStartAt! -= 2_000; });
+      ana.send({ t: "power", kind: "mud" });
+      expect(await ana.wait("power", seen)).toMatchObject({ to: 1, blocked: false });
+    }
+    await inside(code, (r) => { r.room.roundStartAt! -= 2_000; });
+    await until(() => ana.last("tick")?.players[1]?.state === "normal", "bot de pie");
+  });
+
+  test("el reto usa la dificultad de su frase y nunca se queda sin frase", async () => {
+    await env.DB.prepare("DELETE FROM daily_challenges").run();
+    await env.DB.prepare("UPDATE phrases SET active = 0 WHERE lang = 'es' AND id NOT IN (SELECT id FROM phrases WHERE lang = 'es' LIMIT 2)").run();
+    const days = ["2031-01-01", "2031-01-02", "2031-01-03", "2031-01-04"];
+    const ids = [];
+    for (const day of days) ids.push((await dailyPhrase(env.DB, day))!.id);
+    expect(ids[0]).not.toBe(ids[1]);
+    expect(ids.slice(2)).toEqual(ids.slice(0, 2));
+    await env.DB.prepare("UPDATE phrases SET active = 1").run();
+
+    const ana = await join(code, "Ana", { daily: true });
+    const cd = await ana.wait("countdown");
+    const phrase = await one("SELECT category, difficulty FROM phrases WHERE id = ?", cd.phraseId);
+    expect(cd.settings).toMatchObject(phrase!);
+  });
+});

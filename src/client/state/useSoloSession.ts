@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { encodeGhost } from "../../shared/ghost";
+import { secretUlid } from "../../shared/ids";
 import { charsOf, type TypingState } from "../../shared/typing-rules";
 import { InputRouter } from "../engine/InputRouter";
 import { TypingEngine } from "../engine/TypingEngine";
@@ -62,6 +63,7 @@ export function useSoloSession(phrase?: { id: string; text: string }) {
         setStart(null);
         setDurationMs(at);
         void save({
+          attemptId: secretUlid(),
           phraseId: phrase.id, charsTyped: state.index, charsTotal: charsOf(phrase.text).length,
           errors: state.errors, durationMs: at,
           ghost: encodeBase64(encodeGhost({ charTimes, errors: errorLog, durationMs: at })),

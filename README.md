@@ -13,6 +13,7 @@
 | **En producción** | https://caballos.pakofx.online |
 | **Protocolo de la sala** | [`src/shared/protocol.ts`](src/shared/protocol.ts) |
 | **Reglas de tecleo** | [`src/shared/typing-rules.ts`](src/shared/typing-rules.ts) |
+| **Versiones** | [`CHANGELOG.md`](CHANGELOG.md) |
 | **Pendientes** | [`TODO.md`](TODO.md) |
 
 ---
@@ -41,6 +42,8 @@
 
 **Cuentas y clasificaciones**
 
+- Entrada con usuario y contraseña o con Google. El correo es opcional, permite recuperar la cuenta y no se muestra a nadie.
+- Cualquier cuenta se puede borrar desde su ficha.
 - Perfil con historial, promedio de palabras por minuto, precisión, victorias y podios.
 - Tablas de mejor marca, del día, de victorias y de ranked. Solo entran tiempos medidos por el servidor; los del contrarreloj son privados.
 - Establo con monturas y sombreros que se ganan jugando. Son solo adorno. Vencer a los bots no cuenta como victoria.
@@ -118,6 +121,8 @@ scripts/               Generación de frases y partidas simuladas
 
 - Sesión opaca en cookie `HttpOnly`, de 30 días. En la base solo se guarda su hash SHA-256.
 - Contraseñas con PBKDF2-SHA256, 100,000 iteraciones y sal por cuenta.
+- Entrada con Google mediante código, PKCE, `state` y `nonce`. Solo se solicitan el identificador y el correo.
+- Enlaces de correo de un solo uso: 30 minutos para cambiar la contraseña y 24 horas para confirmar la dirección. En la base solo se guarda su hash.
 - Bloqueo progresivo por cuenta y por dirección tras varios intentos fallidos.
 - Cambiar la contraseña cierra todas las sesiones anteriores.
 - Las peticiones que modifican datos y la apertura del WebSocket exigen el mismo origen.

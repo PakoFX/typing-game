@@ -17,8 +17,8 @@ export async function dailyBoard(env: Env, user: SessionUser | null) {
   ).bind(day, LIMIT).all<DailyBoard["rows"][number]>();
   const mine = user && env.DB.prepare(
     `SELECT m.finish_ms AS finishMs, m.wpm, m.attempts,
-            (SELECT COUNT(*) + 1 FROM daily_results o
-              WHERE o.day = m.day AND (o.finish_ms, o.user_id) < (m.finish_ms, m.user_id)) AS place
+            (SELECT COUNT(*) + 1 FROM daily_results o JOIN users u ON u.id = o.user_id
+              WHERE u.deleted_at IS NULL AND o.day = m.day AND (o.finish_ms, o.user_id) < (m.finish_ms, m.user_id)) AS place
        FROM daily_results m WHERE m.day = ? AND m.user_id = ?`,
   ).bind(day, user.id).first<NonNullable<DailyBoard["mine"]>>();
 

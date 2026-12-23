@@ -26,7 +26,9 @@ export async function saveStable(request: Request, env: Env, user: SessionUser |
   const stats = (await readStats(env, user)) ?? {};
   if (!isUnlocked(mount, stats) || !isUnlocked(hat, stats)) return fail(403, "Todavía no lo has ganado.");
 
-  await env.DB.prepare("UPDATE users SET mount = ?, hat = ? WHERE id = ?")
-    .bind(mount.id, hat.id, user.id).run();
-  return json({ mount: mount.id, hat: hat.id });
+  // Solo lo que se pidió: dos cambios a la vez no deben pisarse.
+  const saved = await env.DB.prepare(
+    "UPDATE users SET mount = COALESCE(?, mount), hat = COALESCE(?, hat) WHERE id = ? RETURNING mount, hat",
+  ).bind(body.mount ? mount.id : null, body.hat ? hat.id : null, user.id).first();
+  return json(saved);
 }

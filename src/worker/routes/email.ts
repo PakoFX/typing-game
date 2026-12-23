@@ -21,8 +21,7 @@ async function mailThrottled(request: Request, env: Env, email: string): Promise
 }
 
 /** Manda el enlace de confirmación. El correo no queda en la cuenta hasta que se abra. */
-async function sendConfirmation(request: Request, env: Env, user: { id: string; username: string }, email: string) {
-  const origin = new URL(request.url).origin;
+async function sendConfirmation(env: Env, user: { id: string; username: string }, email: string) {
   const owner = await env.DB.prepare("SELECT id FROM users WHERE email = ?").bind(email).first<{ id: string }>();
   if (owner) {
     // Se le avisa al buzón y no a quien lo pide: así no se revela que ya tiene cuenta.
@@ -30,7 +29,7 @@ async function sendConfirmation(request: Request, env: Env, user: { id: string; 
       to: email,
       subject: "Este correo ya tiene cuenta en Caballos",
       lines: ["Alguien quiso usar este correo en otra cuenta de Caballos, pero ya está ligado a una."],
-      action: { label: "Abrir Caballos", url: origin },
+      action: { label: "Abrir Caballos", url: env.APP_ORIGIN },
     });
   }
   const token = await issueToken(env, "confirm", { userId: user.id, email });
@@ -38,7 +37,7 @@ async function sendConfirmation(request: Request, env: Env, user: { id: string; 
     to: email,
     subject: "Confirma tu correo en Caballos",
     lines: [`Confirma este correo para poder recuperar la cuenta ${user.username}.`, "El enlace vence en 24 horas."],
-    action: { label: "Confirmar correo", url: `${origin}/#confirmar=${token}` },
+    action: { label: "Confirmar correo", url: `${env.APP_ORIGIN}/#confirmar=${token}` },
   });
 }
 
@@ -48,7 +47,7 @@ export async function confirmOnRegister(
 ) {
   try {
     if (await mailThrottled(request, env, email)) return;
-    await sendConfirmation(request, env, user, email);
+    await sendConfirmation(env, user, email);
   } catch (err) {
     console.error("correo de confirmación", err);
   }
@@ -69,7 +68,7 @@ export async function setEmail(request: Request, env: Env, user: SessionUser) {
   const throttled = await mailThrottled(request, env, email);
   if (throttled) return throttled;
   try {
-    await sendConfirmation(request, env, user, email);
+    await sendConfirmation(env, user, email);
   } catch (err) {
     console.error("correo de confirmación", err);
     return fail(502, "No se pudo mandar el correo. Intenta más tarde.");
@@ -104,7 +103,6 @@ export async function requestReset(request: Request, env: Env, ctx: ExecutionCon
   const throttled = await mailThrottled(request, env, email);
   if (throttled) return throttled;
 
-  const origin = new URL(request.url).origin;
   ctx.waitUntil((async () => {
     const user = await env.DB.prepare("SELECT id, username FROM users WHERE email = ? AND deleted_at IS NULL")
       .bind(email).first<{ id: string; username: string }>();
@@ -117,7 +115,7 @@ export async function requestReset(request: Request, env: Env, ctx: ExecutionCon
         `Pediste una contraseña nueva para la cuenta ${user.username}.`,
         "El enlace sirve una sola vez y vence en 30 minutos.",
       ],
-      action: { label: "Elegir contraseña", url: `${origin}/#restablecer=${token}` },
+      action: { label: "Elegir contraseña", url: `${env.APP_ORIGIN}/#restablecer=${token}` },
     });
   })().catch((err) => console.error("correo de recuperación", err)));
   return json({ ok: true });

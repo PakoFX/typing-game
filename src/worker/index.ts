@@ -35,6 +35,7 @@ export interface Env {
   GOOGLE_CLIENT_SECRET?: string;
   RESEND_API_KEY?: string;
   EMAIL_FROM?: string;
+  APP_ORIGIN: string;
   /** Solo en local: Google y Resend simulados (scripts/fake-services.ts). */
   SERVICES_BASE?: string;
 }

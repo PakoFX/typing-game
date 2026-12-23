@@ -66,7 +66,12 @@ test("si D1 falla, se reintenta en orden y sobrevive a un reinicio", async () =>
 
     const second = new RoomPersistence(state.storage, env.DB, timers);
     await second.load();
+    await second.drain(); // una ronda nueva no adelanta el reintento
+    expect(second.pending).toBe(true);
+    const later = Date.now() + 2_500;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(later);
     await second.drain();
+    clock.mockRestore();
     expect(second.pending).toBe(false);
   });
   expect(await one("SELECT races, matches FROM user_stats WHERE user_id = ?", f.b)).toEqual({ races: 1, matches: 1 });

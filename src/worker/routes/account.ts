@@ -34,7 +34,7 @@ export async function deleteAccount(request: Request, env: Env, user: SessionUse
               google_sub = NULL, password_hash = ?, password_salt = ?, referred_by = NULL, deleted_at = ?
         WHERE id = ?`,
     ).bind(hash, salt, Date.now(), user.id),
-    ...["sessions", "auth_tokens", "ghosts", "key_stats", "daily_results", "wpm_board_daily", "user_stats", "elo_ratings"]
+    ...["sessions", "auth_tokens", "solo_attempts", "ghosts", "key_stats", "daily_results", "wpm_board_daily", "user_stats", "elo_ratings"]
       .map((table) => run(`DELETE FROM ${table} WHERE user_id = ?`)),
     run("UPDATE round_results SET nickname = 'Cuenta borrada', user_id = NULL WHERE user_id = ?"),
     run("UPDATE match_results SET nickname = 'Cuenta borrada', user_id = NULL WHERE user_id = ?"),

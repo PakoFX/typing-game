@@ -23,7 +23,12 @@
   // "analytics_engine_datasets": [{ "binding": "METRICS", "dataset": "caballos_events" }],
   "observability": { "enabled": true },
   // Las llaves van como secretos: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET y RESEND_API_KEY.
-  "vars": { "EMAIL_FROM": "Caballos <no-responder@correo.caballos.pakofx.online>" },
+  "vars": {
+    // Fija a propósito: los enlaces del correo y el regreso de Google no se
+    // deducen de la petición. En local la cambia .dev.vars.
+    "APP_ORIGIN": "https://caballos.pakofx.online",
+    "EMAIL_FROM": "Caballos <no-responder@correo.caballos.pakofx.online>",
+  },
   "durable_objects": {
     "bindings": [
       { "name": "RACE_ROOM", "class_name": "RaceRoom" },

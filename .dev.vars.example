@@ -5,6 +5,7 @@ GEMINI_API_KEY=
 
 # Entrar con Google y correos. Para probar sin llaves reales, usa
 # scripts/fake-services.ts y deja estos valores tal cual.
+APP_ORIGIN=http://127.0.0.1:8787
 SERVICES_BASE=http://127.0.0.1:8799
 GOOGLE_CLIENT_ID=local
 GOOGLE_CLIENT_SECRET=local

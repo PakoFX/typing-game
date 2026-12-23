@@ -29,6 +29,8 @@ const MAX_RETRY_MS = 5 * 60_000;
 export class RoomPersistence {
   private jobs: PersistJob[] = [];
   private attempts = 0;
+  /** Tras un fallo, no se vuelve a escribir antes de este momento. */
+  private retryAt = 0;
   private draining: Promise<void> | null = null;
 
   constructor(
@@ -38,9 +40,10 @@ export class RoomPersistence {
   ) {}
 
   async load() {
-    const saved = await this.storage.get<{ jobs: PersistJob[]; attempts: number }>(KEY);
+    const saved = await this.storage.get<{ jobs: PersistJob[]; attempts: number; retryAt?: number }>(KEY);
     this.jobs = saved?.jobs ?? [];
     this.attempts = saved?.attempts ?? 0;
+    this.retryAt = saved?.retryAt ?? 0;
   }
 
   get pending(): boolean {
@@ -51,7 +54,7 @@ export class RoomPersistence {
     this.jobs.push(...jobs);
     // Red de seguridad: si el objeto se reinicia antes de escribir, la alarma
     // retoma el trabajo. `run` la quita al terminar.
-    await this.timers.set("persist", Date.now() + SAFETY_MS);
+    await this.timers.set("persist", Math.max(this.retryAt, Date.now() + SAFETY_MS));
     await this.save();
   }
 
@@ -64,6 +67,8 @@ export class RoomPersistence {
   }
 
   private async run() {
+    // Una ronda nueva no puede adelantar el reintento: agotaría los intentos.
+    if (Date.now() < this.retryAt) return this.timers.set("persist", this.retryAt);
     while (this.jobs.length > 0) {
       try {
         await this.write(this.jobs[0]!);
@@ -71,9 +76,9 @@ export class RoomPersistence {
         this.attempts += 1;
         console.error(`D1 falló (${this.jobs[0]!.kind}, intento ${this.attempts})`, err);
         if (this.attempts < MAX_ATTEMPTS) {
+          this.retryAt = Date.now() + Math.min(MAX_RETRY_MS, BASE_RETRY_MS * 2 ** (this.attempts - 1));
           await this.save();
-          const wait = Math.min(MAX_RETRY_MS, BASE_RETRY_MS * 2 ** (this.attempts - 1));
-          await this.timers.set("persist", Date.now() + wait);
+          await this.timers.set("persist", this.retryAt);
           return;
         }
         // Un trabajo que nunca entra no puede bloquear a los que vienen detrás.
@@ -81,6 +86,7 @@ export class RoomPersistence {
       }
       this.jobs.shift();
       this.attempts = 0;
+      this.retryAt = 0;
       await this.save();
     }
     await this.timers.clear("persist");
@@ -127,6 +133,6 @@ export class RoomPersistence {
   }
 
   private async save() {
-    await this.storage.put(KEY, { jobs: this.jobs, attempts: this.attempts });
+    await this.storage.put(KEY, { jobs: this.jobs, attempts: this.attempts, retryAt: this.retryAt });
   }
 }

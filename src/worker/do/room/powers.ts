@@ -29,7 +29,7 @@ export function usePower(
     return { target: me, blocked: false };
   }
 
-  const target = pickTarget(slots, me);
+  const target = pickTarget(slots, me, elapsed);
   if (!target) return null;
   run.charge = false;
 
@@ -47,10 +47,10 @@ export function usePower(
 }
 
 /** El rival que va justo delante; si vas primero, el que te pisa los talones. */
-function pickTarget(slots: readonly Slot[], me: Slot): Slot | null {
+function pickTarget(slots: readonly Slot[], me: Slot, elapsed: number): Slot | null {
   const mine = me.run!.typing.index;
   const rivals = slots.filter((s) =>
-    s !== me && s.run !== null && s.run.status === null && s.run.typing.state !== "tripped");
+    s !== me && s.run !== null && s.run.status === null && (s.run.typing.trippedUntil ?? 0) <= elapsed);
   const gap = (s: Slot) => s.run!.typing.index - mine;
   const ahead = rivals.filter((s) => gap(s) >= 0).sort((a, b) => gap(a) - gap(b));
   const behind = rivals.filter((s) => gap(s) < 0).sort((a, b) => gap(b) - gap(a));

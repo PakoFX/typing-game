@@ -110,3 +110,15 @@ test("la práctica elige entre las cinco frases activas con mayor concentración
   expect(results).toContainEqual(data.phrase);
   expect(density(data.phrase.text)).toBeGreaterThanOrEqual(threshold);
 });
+
+test("reintentar el mismo intento no suma dos veces y devuelve el mismo fantasma", async () => {
+  const { id, cookie } = await register("Reintento");
+  const { body } = await attempt();
+  const sent = { ...body, attemptId: ulid() };
+  const [first, again] = [await (await submit(sent, cookie)).json(), await (await submit(sent, cookie)).json()];
+  expect(first).toMatchObject({ ghostId: sent.attemptId });
+  expect(again).toEqual(first);
+  expect(await one("SELECT races FROM user_stats WHERE user_id = ?", id)).toEqual({ races: 1 });
+  expect(await one("SELECT MAX(hits) > 0 AS some, SUM(misses) AS misses FROM key_stats WHERE user_id = ?", id))
+    .toEqual({ some: 1, misses: 2 });
+});

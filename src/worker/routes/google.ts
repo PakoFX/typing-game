@@ -21,7 +21,7 @@ const cookieName = (request: Request, name: string) => (isSecure(request) ? `__H
 const FLOW = "google";
 const SIGNUP = "alta";
 
-const redirectUri = (request: Request) => `${new URL(request.url).origin}/api/auth/google/callback`;
+const redirectUri = (env: Env) => `${env.APP_ORIGIN}/api/auth/google/callback`;
 
 /** POST /api/auth/google — devuelve a dónde ir. Con `link`, conecta la cuenta abierta. */
 export async function googleStart(request: Request, env: Env, user: SessionUser | null) {
@@ -34,7 +34,7 @@ export async function googleStart(request: Request, env: Env, user: SessionUser 
   const url = new URL(env.SERVICES_BASE ? `${env.SERVICES_BASE}/authorize` : "https://accounts.google.com/o/oauth2/v2/auth");
   url.search = new URLSearchParams({
     client_id: env.GOOGLE_CLIENT_ID!,
-    redirect_uri: redirectUri(request),
+    redirect_uri: redirectUri(env),
     response_type: "code",
     scope: "openid email",
     state,
@@ -67,7 +67,7 @@ export async function googleCallback(request: Request, env: Env, user: SessionUs
   if (!googleEnabled(env) || !state || params.get("state") !== state) return back("error");
   if (params.get("error")) return back("cancelado");
 
-  const identity = await exchange(env, params.get("code") ?? "", verifier!, nonce!, redirectUri(request));
+  const identity = await exchange(env, params.get("code") ?? "", verifier!, nonce!, redirectUri(env));
   if (!identity) return back("error");
 
   if (linkTo) {

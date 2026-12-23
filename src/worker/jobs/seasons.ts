@@ -105,6 +105,7 @@ export async function inheritRatings(db: D1Database, userIds: string[], now = Da
 export async function gc(env: Env, now = Date.now()): Promise<string> {
   const res = await env.DB.batch([
     env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(now),
+    env.DB.prepare("DELETE FROM solo_attempts WHERE created_at < ?").bind(now - 86_400_000),
     env.DB.prepare("DELETE FROM auth_tokens WHERE expires_at < ?").bind(now),
     env.DB.prepare("DELETE FROM wpm_board_daily WHERE day < ?")
       .bind(new Date(now - 90 * 86_400_000).toISOString().slice(0, 10)),

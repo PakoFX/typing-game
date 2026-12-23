@@ -31,3 +31,10 @@ export function roomCode(random: () => number = Math.random): string {
 export function isUlid(value: string): boolean {
   return /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(value);
 }
+
+/** ULID con azar criptográfico, para identificadores que hacen de enlace privado. */
+export function secretUlid(now = Date.now()): string {
+  const random = crypto.getRandomValues(new Uint8Array(16));
+  let i = 0;
+  return ulid(now, () => random[i++]! / 256);
+}

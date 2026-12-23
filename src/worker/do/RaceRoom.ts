@@ -77,6 +77,7 @@ export class RaceRoom extends DurableObject<Env> {
       this.slots = (saved?.slots ?? []).map((s) => ({ ...SLOT_DEFAULTS, ...s }));
       await this.timers.load();
       await this.persistence.load();
+      if (this.room.phase === "running") this.paceBots();
     });
   }
 
@@ -133,6 +134,8 @@ export class RaceRoom extends DurableObject<Env> {
 
     this.sockets.send(server, welcomeView(this.room, this.slots, slot));
     this.broadcastPlayers();
+    // Con los poderes que ya tenía y dónde va cada quien.
+    if (this.room.phase === "running") this.sockets.send(server, tickView(this.slots));
     // El reto del día no tiene a quién esperar.
     if (this.room.daily !== null) this.ctx.waitUntil(this.startNextRound());
     return new Response(null, { status: 101, webSocket: client });
@@ -283,7 +286,9 @@ export class RaceRoom extends DurableObject<Env> {
 
   private handlePower(slot: Slot, kind: PowerKind) {
     if (this.room.phase !== "running" || !this.room.settings.powers) return;
-    const result = usePower(this.slots, slot, kind, this.elapsed());
+    const elapsed = this.elapsed();
+    this.moveBots(elapsed); // para no gastarlo en un bot que ya llegó
+    const result = usePower(this.slots, slot, kind, elapsed);
     if (!result) return;
     const { target, blocked } = result;
     // El tropiezo cambió su estado oficial: tiene que enterarse ya.
@@ -327,7 +332,7 @@ export class RaceRoom extends DurableObject<Env> {
     if (this.room.phase === "countdown" && elapsed >= 0) this.openGate();
     if (this.room.phase === "countdown") return this.correct(slot);
     if (this.room.phase !== "running") return;
-    this.paceBots(); // por si el objeto se reinició y perdió su temporizador
+    if (elapsed > this.roundLimit()) return this.closeRound(); // la alarma viene retrasada
 
     const applied = applyFrame(run, this.typingConfig(), msg, elapsed);
     if (run.typing.done) {
@@ -385,7 +390,9 @@ export class RaceRoom extends DurableObject<Env> {
     if (this.room.daily === null) return pickPhrase(this.env.DB, this.room.settings);
     // Se vuelve a preguntar en cada intento: la sala pudo cruzar la medianoche.
     const phrase = await dailyPhrase(this.env.DB);
-    if (phrase) this.room.daily = phrase.day;
+    if (!phrase) return null;
+    this.room.daily = phrase.day;
+    this.room.settings = { ...this.room.settings, category: phrase.category, difficulty: phrase.difficulty };
     return phrase;
   }
 
@@ -469,8 +476,14 @@ export class RaceRoom extends DurableObject<Env> {
     }, BOT_STEP_MS);
   }
 
+  private roundLimit(): number {
+    return this.room.settings.timeLimitSeconds * 1000 || ROUND_HARD_CAP_MS;
+  }
+
   private moveBots(elapsed: number) {
-    for (const bot of advanceBots(this.slots, elapsed)) this.stampFinish(bot, planEnd(bot));
+    const arrived = advanceBots(this.slots, Math.min(elapsed, this.roundLimit()));
+    for (const bot of arrived) this.stampFinish(bot, planEnd(bot));
+    if (arrived.length > 0) this.scheduleSave();
   }
 
   /** El sello de llegada lo pone el servidor, con SU reloj, para todos por igual. */
@@ -517,8 +530,7 @@ export class RaceRoom extends DurableObject<Env> {
     if (room.phase !== "running" && room.phase !== "countdown") return;
     // Con todas las personas fuera, los bots corren lo que les falta de golpe.
     // Si cerró el reloj, se quedan donde iban.
-    const limit = room.settings.timeLimitSeconds * 1000 || ROUND_HARD_CAP_MS;
-    this.moveBots(isRoundOver(this.slots) ? limit : Math.min(limit, Math.max(0, this.elapsed())));
+    this.moveBots(isRoundOver(this.slots) ? Infinity : Math.max(0, this.elapsed()));
     room.phase = "scoring";
 
     const end = scoreRound(room, this.slots);

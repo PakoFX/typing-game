@@ -1,6 +1,6 @@
 import { decodeGhost, MAX_GHOST_BYTES } from "../../shared/ghost";
 import { countKeys } from "../../shared/key-stats";
-import { isUlid, ulid } from "../../shared/ids";
+import { isUlid, secretUlid } from "../../shared/ids";
 import { computeAccuracy, computeWpm } from "../../shared/wpm";
 import type { Env } from "../index";
 import { fail, json } from "../lib/http";
@@ -82,6 +82,7 @@ interface SoloBody {
   errors?: unknown;
   durationMs?: unknown;
   ghost?: unknown; // base64 del códec v1
+  attemptId?: unknown;
 }
 
 /**
@@ -130,11 +131,15 @@ export async function soloResult(request: Request, env: Env, user: SessionUser |
   if (!user) return json({ saved: false, wpm, accuracy, ghostSaved: false, ghostId: null, reason: "invitado" });
 
   const now = Date.now();
+  // Lo elige el cliente para que un reintento sea el mismo intento. Es también
+  // el id del fantasma, así que sin él se genera uno difícil de adivinar.
+  const attempt = isUlid(String(body.attemptId)) ? String(body.attemptId) : secretUlid(now);
+  const isNew = "NOT EXISTS (SELECT 1 FROM solo_attempts WHERE id = ?)";
   const batch = [
     env.DB.prepare(
       `INSERT INTO user_stats (user_id, races, matches, wins, podiums, dnf, best_wpm,
                                sum_wpm, sum_accuracy, chars_typed, time_ms, updated_at)
-       VALUES (?1, 1, 0, 0, 0, ?2, 0, ?3, ?4, ?5, ?6, ?7)
+       SELECT ?1, 1, 0, 0, 0, ?2, 0, ?3, ?4, ?5, ?6, ?7 WHERE NOT EXISTS (SELECT 1 FROM solo_attempts WHERE id = ?8)
        ON CONFLICT(user_id) DO UPDATE SET
          races        = user_stats.races + 1,
          dnf          = user_stats.dnf + ?2,
@@ -143,18 +148,13 @@ export async function soloResult(request: Request, env: Env, user: SessionUser |
          chars_typed  = user_stats.chars_typed + ?5,
          time_ms      = user_stats.time_ms + ?6,
          updated_at   = ?7`,
-    ).bind(user.id, finished ? 0 : 1, wpm, accuracy, charsTyped, durationMs, now),
+    ).bind(user.id, finished ? 0 : 1, wpm, accuracy, charsTyped, durationMs, now, attempt),
   ];
 
   // El fantasma solo se guarda si mejora el récord: ux_ghost_pb lo garantiza.
-  let ghostId: string | null = null;
   if (ghost) {
     const counts = countKeys(phrase.text, charsTyped, ghost.errors.map(([index]) => index));
-    batch.push(...keyStatsBatch(env.DB, user.id, counts));
-    // El enlace privado necesita un identificador difícil de adivinar.
-    const random = crypto.getRandomValues(new Uint8Array(16));
-    let i = 0;
-    ghostId = ulid(now, () => random[i++]! / 256);
+    batch.push(...keyStatsBatch(env.DB, user.id, counts, { sql: `SELECT 1 WHERE ${isNew}`, binds: [attempt] }));
     batch.push(
       env.DB.prepare(
         `UPDATE ghosts SET is_pb = 0
@@ -167,17 +167,22 @@ export async function soloResult(request: Request, env: Env, user: SessionUser |
          SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1, 'private', ?12
           WHERE NOT EXISTS (
             SELECT 1 FROM ghosts
-             WHERE user_id = ?2 AND phrase_id = ?3 AND visibility = 'private' AND is_pb = 1)`,
+             WHERE user_id = ?2 AND phrase_id = ?3 AND visibility = 'private' AND is_pb = 1)
+         ON CONFLICT(id) DO NOTHING`,
       ).bind(
-        ghostId, user.id, phraseId, phrase.lang, phrase.difficulty,
+        attempt, user.id, phraseId, phrase.lang, phrase.difficulty,
         wpm, accuracy, errors, durationMs, ghost.bytes, ghost.bytes.byteLength, now,
       ),
     );
   }
 
-  const results = await env.DB.batch(batch);
-  // Cuando hay fantasma, la última sentencia intenta insertar el nuevo récord.
-  if (!results.at(-1)?.meta.changes) ghostId = null;
+  batch.push(
+    env.DB.prepare("INSERT INTO solo_attempts (id, user_id, created_at) VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING")
+      .bind(attempt, user.id, now),
+    env.DB.prepare("SELECT id FROM ghosts WHERE id = ? AND user_id = ?").bind(attempt, user.id),
+  );
+  const saved = (await env.DB.batch<{ id: string }>(batch)).at(-1)!;
+  const ghostId = saved.results[0]?.id ?? null;
   return json({ saved: true, wpm, accuracy, finished, ghostSaved: ghostId !== null, ghostId });
 }
 

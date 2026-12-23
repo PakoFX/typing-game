@@ -44,7 +44,9 @@ export function advanceBots(slots: readonly Slot[], elapsed: number): Slot[] {
     if (!isRacingBot(slot)) continue;
     const run = slot.run!;
     const index = ghostCharAt(slot.plan, elapsed);
-    run.typing = { ...run.typing, index };
+    const { trippedUntil } = run.typing;
+    const free = trippedUntil !== null && elapsed >= trippedUntil;
+    run.typing = { ...run.typing, index, ...(free ? { state: "normal", trippedUntil: null } : {}) };
     if (index >= slot.plan.length) arrived.push(slot);
   }
   return arrived.sort((a, b) => planEnd(a) - planEnd(b));
