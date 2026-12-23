@@ -1,0 +1,241 @@
+/* ===========================================================================
+   TypeRacer Caballos
+
+   Dirección: el hipódromo de noche, y la interfaz como el PROGRAMA DE CARRERAS.
+   El fondo es césped bajo focos, no un negro genérico. Los paneles son fichas
+   del programa: filete blanco de raíl, dorsal en cuadro, colores de cuadra.
+   El acento cálido es luz de sodio; el rojo es el del poste de llegada.
+
+   Nada de esto es tema: cada elemento existe porque existe en una carrera.
+   =========================================================================== */
+
+@import url("https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@500;700;900&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap");
+
+:root {
+  /* --- césped nocturno --- */
+  --turf-night: #0a1710;
+  --turf: #102217;
+  --turf-lit: #16301f;
+  --turf-line: #1e4029;
+
+  /* --- raíl y programa --- */
+  --rail: #f4f1e8;          /* blanco de raíl: texto principal */
+  --chalk: #91a396;         /* tiza: texto secundario */
+  --chalk-dim: #5d7064;
+
+  /* --- luz y bandera --- */
+  --sodium: #ffb43c;        /* foco de sodio: acción, carácter actual */
+  --sodium-deep: #d98d1c;
+  --claret: #c21f3a;        /* poste de llegada: error, abandono */
+  --green-flag: #4ecd7b;
+
+  --display: "Big Shoulders Display", "Arial Narrow", sans-serif;
+  --body: "Instrument Sans", system-ui, -apple-system, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: var(--body);
+  color: var(--rail);
+  background:
+    /* siega en diagonal: el dibujo que dejan las máquinas en el césped */
+    repeating-linear-gradient(115deg,
+      rgba(255, 255, 255, 0.012) 0 44px,
+      transparent 44px 88px),
+    /* el cono de los focos, desde arriba */
+    radial-gradient(1400px 620px at 50% -12%, rgba(255, 180, 60, 0.09) 0%, transparent 62%),
+    var(--turf-night);
+  min-height: 100vh;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+.app { max-width: 940px; margin: 0 auto; padding: 30px 18px 92px; }
+
+/* --------------------------------------------------------------- tipografía */
+
+h1, h2, h3 { margin: 0; font-family: var(--display); font-weight: 900; line-height: 0.94; }
+h2 { font-size: 2rem; letter-spacing: 0.005em; }
+h3 { font-size: 1.3rem; }
+
+.muted { color: var(--chalk); font-size: 0.88rem; }
+.center { text-align: center; }
+
+/* Encabezado de sección del programa: una tira con filete, como un epígrafe. */
+.eyebrow {
+  font-family: var(--display);
+  font-weight: 700; font-size: 0.9rem;
+  letter-spacing: 0.22em; text-transform: uppercase;
+  color: var(--sodium); margin: 0 0 3px;
+}
+
+.card-title {
+  display: flex; align-items: baseline; gap: 12px;
+  border-bottom: 2px solid var(--rail);
+  padding-bottom: 7px; margin-bottom: 18px;
+}
+.card-title h2 { text-transform: uppercase; }
+.card-title .of { font-family: var(--mono); font-size: 0.78rem; color: var(--chalk); margin-left: auto; }
+
+/* --------------------------------------------------------------- fichas */
+
+/* Ficha del programa: filete fino y una barra de cuadra a la izquierda. */
+.panel {
+  background: var(--turf);
+  border: 1px solid var(--turf-line);
+  padding: 18px 20px;
+  margin-bottom: 12px;
+}
+
+.panel-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; margin-bottom: 14px;
+  padding-bottom: 9px; border-bottom: 1px solid var(--turf-line);
+}
+.panel-head h3 { display: flex; align-items: center; gap: 8px; text-transform: uppercase; letter-spacing: 0.06em; }
+
+/* --------------------------------------------------------------- controles */
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 10px 20px;
+  font-family: var(--display); font-weight: 700; font-size: 1.05rem;
+  letter-spacing: 0.1em; text-transform: uppercase;
+  border: 1px solid var(--turf-line);
+  background: var(--turf-lit); color: var(--rail);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+.btn:hover:not(:disabled) { background: #1c3a26; border-color: var(--chalk-dim); }
+.btn:disabled { opacity: 0.34; cursor: not-allowed; }
+.btn:focus-visible, .input:focus-visible, select:focus-visible, .swatch:focus-visible, .tab:focus-visible {
+  outline: 2px solid var(--sodium); outline-offset: 2px;
+}
+
+.btn-primary {
+  background: var(--sodium); border-color: var(--sodium); color: #241503;
+}
+.btn-primary:hover:not(:disabled) { background: #ffc463; border-color: #ffc463; }
+
+.btn-danger { background: transparent; border-color: #ef6a80; color: #ef6a80; }
+.btn-danger:hover:not(:disabled) { background: rgba(194, 31, 58, 0.16); }
+
+.btn-ghost { background: transparent; }
+.btn-lg { padding: 14px 26px; font-size: 1.25rem; width: 100%; }
+.btn-sm { padding: 5px 13px; font-size: 0.85rem; }
+
+.input, select {
+  padding: 10px 12px;
+  border: 1px solid var(--turf-line);
+  background: var(--turf-night); color: var(--rail);
+  font-family: var(--body); font-size: max(16px, 1rem); min-width: 0;
+}
+.input:focus, select:focus { border-color: var(--sodium-deep); outline: none; }
+.input::placeholder { color: var(--chalk); }
+select:disabled { opacity: 0.4; }
+
+.row { display: flex; gap: 9px; margin-top: 11px; align-items: center; flex-wrap: wrap; }
+.row .input { flex: 1; }
+.row-label { display: inline-flex; align-items: center; gap: 6px; color: var(--chalk); font-size: 0.85rem; }
+
+.field > span {
+  display: block; font-family: var(--display); font-weight: 700;
+  font-size: 0.85rem; letter-spacing: 0.18em; text-transform: uppercase;
+  color: var(--chalk); margin-bottom: 5px;
+}
+.field .input { width: 100%; margin-bottom: 13px; }
+
+.code-input {
+  font-family: var(--mono); font-weight: 700; letter-spacing: 0.42em;
+  text-transform: uppercase; text-align: center; font-size: 1.05rem;
+}
+
+.divider {
+  display: flex; align-items: center; gap: 12px; margin: 15px 0;
+  font-family: var(--display); font-weight: 700;
+  color: var(--chalk); font-size: 0.85rem; letter-spacing: 0.2em; text-transform: uppercase;
+}
+.divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--turf-line); }
+
+.hint { font-size: 0.82rem; color: var(--chalk); margin: 11px 0 0; }
+.error { display: flex; align-items: center; gap: 7px; color: #ef6a80; font-size: 0.86rem; margin: 11px 0 0; }
+
+.banner {
+  display: flex; align-items: center; gap: 10px;
+  padding: 11px 15px; margin-bottom: 14px;
+  border-left: 4px solid var(--claret);
+  background: rgba(194, 31, 58, 0.12); color: #ef6a80; font-size: 0.88rem;
+}
+.banner .btn { margin-left: auto; }
+
+.tag {
+  font-family: var(--mono); font-size: 0.62rem; padding: 2px 7px;
+  letter-spacing: 0.1em; text-transform: uppercase;
+  border: 1px solid var(--turf-line); color: var(--chalk);
+}
+
+/* --------------------------------------------------------------- silks */
+
+.silks { flex-shrink: 0; display: block; }
+
+/* Dorsal: número en el paño de la silla. */
+.saddle {
+  display: inline-grid; place-items: center;
+  width: 26px; height: 26px; flex-shrink: 0;
+  background: var(--silk); color: #0c0c0c;
+  font-family: var(--display); font-weight: 900; font-size: 1.15rem;
+  border: 1px solid rgba(0, 0, 0, 0.5);
+}
+
+/* --------------------------------------------------------------- pestañas */
+
+.tabs { display: flex; gap: 0; margin-bottom: 16px; flex-wrap: wrap; border-bottom: 1px solid var(--turf-line); }
+.tab {
+  padding: 9px 18px; border: 0; border-bottom: 3px solid transparent;
+  background: transparent; color: var(--chalk);
+  font-family: var(--display); font-weight: 700; font-size: 1.05rem;
+  letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer;
+}
+.tab:hover { color: var(--chalk); }
+.tab.on { color: var(--sodium); border-bottom-color: var(--sodium); }
+
+
+.btn, .swatch, .tab, .input, select, .chat-input { min-height: 44px; min-width: 44px; max-width: 100%; }
+.chat-input { font-size: max(16px, 1rem); }
+.chat-input::placeholder { color: var(--chalk); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.app { overflow-wrap: anywhere; }
+.panel-head, .card-title, .lobby-head, .player-list li, .race-head, .race-tools,
+.banner, .error, .auth-in, .row-label { flex-wrap: wrap; }
+.btn-primary .muted { color: inherit; }
+/* --------------------------------------------------------------- créditos */
+
+.credits {
+  margin-top: 30px; text-align: center;
+  font-family: var(--display); font-weight: 500;
+  font-size: 0.85rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--chalk);
+  display: flex; justify-content: center; gap: 8px; flex-wrap: wrap;
+}
+.credits a { display: inline-flex; align-items: center; min-height: 44px; color: var(--chalk); text-decoration: none; border-bottom: 1px solid var(--turf-line); }
+.credits a:hover { color: var(--sodium); border-bottom-color: var(--sodium); }
+.credits-sep { opacity: 0.4; }
+
+.watermark {
+  position: fixed; bottom: 12px; right: 16px;
+  font-family: var(--mono); font-size: 0.68rem; letter-spacing: 0.2em;
+  color: var(--chalk); display: inline-flex; align-items: center; min-height: 44px; text-decoration: none;
+}
+.watermark:hover { opacity: 0.9; color: var(--sodium); }
+
+/* Controles de sonido: fijos, discretos, siempre alcanzables. */
+.soundbar {
+  position: fixed; bottom: 12px; left: 16px;
+  display: flex; gap: 6px; z-index: 40;
+  background: var(--turf-night);
+}
+.soundbar:hover, .soundbar:focus-within { opacity: 1; }
+.soundbar .btn { font-size: 0.72rem; padding: 4px 10px; }
+.soundbar .btn[aria-pressed="true"] { color: var(--sodium); border-color: var(--sodium-deep); }

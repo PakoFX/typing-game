@@ -1,0 +1,121 @@
+import useSWR from "swr";
+import { Retry } from "../components/Retry";
+import { Credits } from "../components/Credits";
+import { RankBadge, Trophy } from "../components/icons";
+import { fetcher } from "../lib/api";
+
+interface ProfileData {
+  user: { id: string; username: string };
+  stats: {
+    races: number; matches: number; wins: number; podiums: number; dnf: number;
+    best_wpm: number; sum_wpm: number; sum_accuracy: number; chars_typed: number;
+  } | null;
+  elo: { rating: number; peak_rating: number; matches_played: number; placements_left: number } | null;
+  history: {
+    id: string; mode: string; started_at: number; final_rank: number;
+    total_points: number; avg_wpm: number; elo_delta: number | null; player_count: number;
+  }[];
+}
+
+function Stat({ value, label, hot }: { value: string | number; label: string; hot?: boolean }) {
+  return (
+    <div className="stat">
+      <div className={`stat-value${hot ? " hot" : ""}`}>{value}</div>
+      <div className="stat-label">{label}</div>
+    </div>
+  );
+}
+
+export function Profile({ onBack }: { onBack: () => void }) {
+  const { data, isLoading, error, mutate } = useSWR<ProfileData>("/api/profile", fetcher);
+
+  return (
+    <div className="profile">
+      {error ? <Retry error={error} retry={() => void mutate()} /> :
+        isLoading ? <p role="status">Cargando…</p> :
+        data?.user ? <ProfileDetails data={data} /> :
+        <p className="muted center">Inicia sesión para ver tu perfil.</p>}
+      <div className="results-actions">
+        <button className="btn btn-ghost btn-lg" onClick={onBack}>Volver</button>
+      </div>
+      <Credits />
+    </div>
+  );
+}
+
+function ProfileDetails({ data }: { data: ProfileData }) {
+  const s = data.stats;
+  // La media es sum/races, no un recálculo por escaneo de round_results.
+  const avgWpm = s && s.races > 0 ? Math.round(s.sum_wpm / s.races) : 0;
+  const avgAcc = s && s.races > 0 ? Math.round((s.sum_accuracy / s.races) * 100) : 0;
+
+  return (
+    <>
+      <div className="card-title"><h2>{data.user.username}</h2></div>
+
+      <section className="panel">
+        <div className="stat-grid">
+          <Stat value={Math.round(s?.best_wpm ?? 0)} label="Mejor WPM" hot />
+          <Stat value={avgWpm} label="WPM medio" />
+          <Stat value={`${avgAcc}%`} label="Precisión" />
+          <Stat value={s?.races ?? 0} label="Carreras" />
+          <Stat value={s?.wins ?? 0} label="Victorias" />
+          <Stat value={s?.podiums ?? 0} label="Podios" />
+        </div>
+      </section>
+
+      {data.elo && (
+        <section className="panel">
+          <div className="panel-head"><h3><Trophy size={15} weight="fill" /> Ranked</h3></div>
+          <div className="stat-grid">
+            <Stat
+              value={data.elo.placements_left > 0 ? "—" : data.elo.rating}
+              label={data.elo.placements_left > 0
+                ? `Colocación ${10 - data.elo.placements_left}/10`
+                : "Rating"}
+              hot
+            />
+            <Stat value={data.elo.peak_rating} label="Pico" />
+            <Stat value={data.elo.matches_played} label="Partidas" />
+          </div>
+        </section>
+      )}
+
+      <History history={data.history} />
+    </>
+  );
+}
+
+function History({ history }: { history: ProfileData["history"] }) {
+  return (
+    <section className="panel">
+      <div className="panel-head"><h3>Historial</h3></div>
+      {history.length === 0 ? (
+        <p className="muted">Todavía no has jugado ninguna partida multijugador.</p>
+      ) : (
+        <div className="table-scroll">
+          <table className="results-table">
+            <thead>
+              <tr><th>Fecha</th><th>Modo</th><th>Pos.</th><th>Jugadores</th><th>WPM</th><th>Puntos</th><th>Elo</th></tr>
+            </thead>
+            <tbody>
+              {history.map((m) => (
+                <tr key={m.id}>
+                  <td data-label="Fecha" className="muted">{new Date(m.started_at).toLocaleDateString("es")}</td>
+                  <td data-label="Modo">{m.mode}</td>
+                  <td data-label="Pos."><div className="pos-cell"><RankBadge rank={m.final_rank} /></div></td>
+                  <td data-label="Jugadores">{m.player_count}</td>
+                  <td data-label="WPM">{Math.round(m.avg_wpm)}</td>
+                  <td data-label="Puntos" className="points">{m.total_points}</td>
+                  <td data-label="Elo" className={m.elo_delta === null ? "muted" : m.elo_delta >= 0 ? "points" : "errors"}>
+                    {m.elo_delta === null ? "—" : m.elo_delta >= 0 ? `+${m.elo_delta}` : m.elo_delta}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}

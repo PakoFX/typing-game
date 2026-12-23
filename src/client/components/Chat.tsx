@@ -1,18 +1,18 @@
-import { useEffect, useRef, useState } from "react";
-import type { ChatLine } from "../state/useRoom";
+import { memo, useEffect, useRef, useState } from "react";
+import type { ChatLine } from "../state/roomReducer";
 import { HorseIcon } from "./icons";
 
 interface ChatProps {
   lines: ChatLine[];
   onSend: (text: string) => void;
-  /** El router del teclado es el dueño del foco; el chat solo lo obedece. */
   active: boolean;
-  onLeave: () => void;
+  onFocus?: () => void;
+  onLeave?: () => void;
   inputRef: React.RefObject<HTMLInputElement | null>;
   hint?: string;
 }
 
-export function Chat({ lines, onSend, active, onLeave, inputRef, hint }: ChatProps) {
+export const Chat = memo(function Chat({ lines, onSend, active, onFocus, onLeave, inputRef, hint }: ChatProps) {
   const [draft, setDraft] = useState("");
   const scroller = useRef<HTMLDivElement>(null);
 
@@ -50,24 +50,25 @@ export function Chat({ lines, onSend, active, onLeave, inputRef, hint }: ChatPro
 
       <input
         ref={inputRef}
+        onFocus={onFocus}
+        aria-label="Mensaje de chat"
         className="chat-input"
         value={draft}
         maxLength={200}
         placeholder={hint ?? "Escribe un mensaje…"}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {
-          // El router no toca el foco en modo chat; estas teclas son cosa suya.
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
           if (e.key === "Enter") {
             e.preventDefault();
             submit();
-            onLeave();
-          } else if (e.key === "Escape" || e.key === "Tab") {
+            onLeave?.();
+          } else if (e.key === "Escape" && onLeave) {
             e.preventDefault();
             onLeave();
           }
-          e.stopPropagation();
         }}
       />
     </div>
   );
-}
+});

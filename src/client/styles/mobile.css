@@ -1,0 +1,32 @@
+/* --------------------------------------------------------------- móvil */
+
+@media (max-width: 620px) {
+  .app { padding: 20px 12px 78px; }
+  .brand h1 { font-size: 2.7rem; }
+  .room-code { font-size: 1.6rem; letter-spacing: 0.18em; }
+  .phrase { font-size: 1rem; padding: 16px; }
+  .countdown-num { font-size: 7rem; }
+  .lane-id, .lane-head { width: 116px; }
+  .lane-id .lane-name { flex-basis: 100%; }
+  .lane-id { row-gap: 2px; }
+  .lane { padding: 6px; gap: 6px; }
+  .panel { padding: 14px; }
+  .colors.row { flex-direction: row; }
+  .colors .row-label { width: 100%; }
+  .chat-line { flex-wrap: wrap; }
+  .chat-author { max-width: 100%; }
+  .soundbar, .watermark { position: static; margin-top: 12px; }
+  .soundbar { justify-content: center; }
+  .watermark { display: flex; justify-content: center; }
+  .pf-row { padding-left: 8px !important; }
+  .photo-finish::after { right: 4px; }
+  .card-title h2 { font-size: 1.65rem; }
+  .row { flex-direction: column; align-items: stretch; }
+  .row .btn { width: 100%; }
+}
+
+/* Los efectos son sabor, no información: quien pide menos movimiento no los ve. */
+@media (prefers-reduced-motion: reduce) {
+  .flash { display: none; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

@@ -1,15 +1,28 @@
-export const fetcher = <T,>(url: string): Promise<T> =>
-  fetch(url).then((r) => r.json() as Promise<T>);
+async function readResponse<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    const data = await res.json().catch(() => null) as { error?: string } | null;
+    throw new Error(data?.error ?? `Error ${res.status}`);
+  }
+  try {
+    return await res.json() as T;
+  } catch {
+    throw new Error("Respuesta del servidor no válida.");
+  }
+}
 
-export async function post<T = Record<string, unknown>>(url: string, body: unknown = {}): Promise<T> {
-  const res = await fetch(url, {
+export async function fetcher<T>(url: string, signal?: AbortSignal): Promise<T> {
+  return readResponse<T>(await fetch(url, { signal }));
+}
+
+export async function post<T = Record<string, unknown>>(
+  url: string, body: unknown = {}, signal?: AbortSignal,
+): Promise<T> {
+  return readResponse<T>(await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
-  });
-  const data = (await res.json().catch(() => ({}))) as Record<string, unknown> & { error?: string };
-  if (!res.ok) throw new Error(data.error ?? `Error ${res.status}`);
-  return data as T;
+    signal,
+  }));
 }
 
 /** El BLOB del fantasma viaja en base64: es lo único que sobrevive a JSON. */

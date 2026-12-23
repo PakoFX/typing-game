@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useRef } from "react";
 import type { PlayerView, TickPlayer } from "../../shared/protocol";
 import { Crown, Fire, Flag, HorseIcon, Lives, Skull } from "./icons";
 import { SaddleNumber, Silks } from "./Silks";
@@ -11,26 +11,9 @@ interface TrackProps {
   maxLives: number;
 }
 
-/**
- * La pista.
- *
- * La posición del caballo se escribe directamente sobre el `style.transform` de
- * un ref, dentro de un requestAnimationFrame — nunca por estado de React. Con
- * ticks a 15 Hz, dejar que React repinte cada carril daría un movimiento a
- * saltos; interpolando se ve fluido a 60 fps con la misma información.
- */
-export function Track({ players, tick, textLength, mySlot, maxLives }: TrackProps) {
+export const Track = memo(function Track({ players, tick, textLength, mySlot, maxLives }: TrackProps) {
   const laneRefs = useRef(new Map<number, HTMLDivElement>());
 
-  /**
-   * La posición se escribe como `left: X%` y el navegador la suaviza con una
-   * transición CSS, igual que en la versión original.
-   *
-   * Antes interpolaba a mano con requestAnimationFrame y suavizado exponencial:
-   * técnicamente más control, pero se sentía flotante y siempre iba por detrás
-   * del jugador. Una transición corta y lineal se lee como un caballo corriendo.
-   * Sigue sin pasar por React: se escribe sobre el ref.
-   */
   useEffect(() => {
     for (const [slot, el] of laneRefs.current) {
       const t = tick.get(slot);
@@ -85,4 +68,4 @@ export function Track({ players, tick, textLength, mySlot, maxLives }: TrackProp
       })}
     </div>
   );
-}
+});

@@ -1,8 +1,10 @@
+import { resultRows } from "../lib/resultRows";
+import type { RoundEndView } from "../../shared/protocol";
 import type { FinishStatus } from "../../shared/scoring";
 import { Credits } from "../components/Credits";
 import { HorseIcon, RankBadge, RankDelta } from "../components/icons";
 import { SaddleNumber, Silks } from "../components/Silks";
-import type { RoomModel } from "../state/useRoom";
+import type { RoomModel } from "../state/useRoomConnection";
 
 /**
  * Etiquetas de los estados sin tiempo. Nunca se muestra un 0.0s para quien no
@@ -17,40 +19,23 @@ const STATUS_LABEL: Record<FinishStatus, string> = {
   dnf: "Abandonó",
 };
 
-export function Results({ room, onNext, onLobby }: {
+export function Results({ room, end, onLobby }: {
   room: RoomModel;
-  onNext: () => void;
+  end: RoundEndView;
   onLobby: () => void;
 }) {
   const byColor = new Map(room.players.map((p) => [p.slot, p.color]));
-  const totals = new Map(room.standings.map((s) => [s.slot, s]));
+  const rows = resultRows(end);
   const isOwner = room.players.find((p) => p.slot === room.mySlot)?.isOwner ?? false;
 
   return (
     <div className="results">
       <header className="results-head">
-        <p className="eyebrow">{room.hasNextRound ? "Fin de carrera" : "Fin de la jornada"}</p>
-        <h2>{room.hasNextRound ? "Llegada" : "Clasificación final"}</h2>
+        <p className="eyebrow">{end.hasNextRound ? "Fin de carrera" : "Fin de la jornada"}</p>
+        <h2>{end.hasNextRound ? "Llegada" : "Clasificación final"}</h2>
       </header>
 
-      {/* Photo finish: los tres primeros congelados en el poste, en orden y a
-          la distancia real a la que cruzaron. Es la imagen que la gente busca
-          después de una carrera. */}
-      <div className="photo-finish">
-        {room.results.slice(0, 4).map((r, i) => {
-          const finished = r.status === "finished" && r.finishMs !== null;
-          const lider = room.results.find((x) => x.finishMs !== null)?.finishMs ?? 1;
-          // Cuanto más tarde llegó, más atrás queda en la foto.
-          const atras = finished ? Math.min(58, ((r.finishMs! - lider) / lider) * 110) : 62;
-          return (
-            <div className="pf-row" key={r.slot} style={{ paddingLeft: `calc(74% - ${atras}%)` }}>
-              <SaddleNumber slot={r.slot} color={byColor.get(r.slot) ?? "#91a396"} />
-              <HorseIcon slot={r.slot} size={26} />
-              <span className="pf-name">{r.nickname}</span>
-            </div>
-          );
-        })}
-      </div>
+      {end.hasNextRound && <PhotoFinish end={end} byColor={byColor} />}
 
       <div className="table-scroll">
         <table className="results-table">
@@ -61,33 +46,32 @@ export function Results({ room, onNext, onLobby }: {
             </tr>
           </thead>
           <tbody>
-            {room.results.map((r) => {
-              const standing = totals.get(r.slot);
-              const finished = r.status === "finished" && r.finishMs !== null;
+            {rows.map(({ slot, rank, nickname, standing, result: r }) => {
+              const finished = r?.status === "finished" && r.finishMs !== null;
               return (
-                <tr key={r.slot} className={r.slot === room.mySlot ? "me" : ""}>
-                  <td>
+                <tr key={slot} className={slot === room.mySlot ? "me" : ""}>
+                  <td data-label="Pos.">
                     <div className="pos-cell">
-                      <RankBadge rank={r.rank} />
-                      {room.results.length > 1 && standing && (
+                      <RankBadge rank={rank} />
+                      {rows.length > 1 && standing && (
                         <RankDelta delta={standing.rankDelta} />
                       )}
                     </div>
                   </td>
-                  <td>
+                  <td data-label="Jinete">
                     <span className="rider">
-                      <Silks slot={r.slot} color={byColor.get(r.slot) ?? "#91a396"} size={20} />
-                      {r.nickname}
+                      <Silks slot={slot} color={byColor.get(slot) ?? "#91a396"} size={20} />
+                      {nickname}
                     </span>
                   </td>
-                  <td>{finished ? r.wpm : "—"}</td>
-                  <td className={finished ? "" : "dnf"}>
-                    {finished ? `${(r.finishMs! / 1000).toFixed(1)}s` : STATUS_LABEL[r.status]}
+                  <td data-label="WPM">{finished ? r.wpm : "—"}</td>
+                  <td data-label="Tiempo" className={finished ? "" : "dnf"}>
+                    {finished ? `${(r.finishMs! / 1000).toFixed(1)}s` : r ? STATUS_LABEL[r.status] : "—"}
                   </td>
-                  <td>{finished ? `${Math.round(r.accuracy * 100)}%` : "—"}</td>
-                  <td className="errors">{r.errors}</td>
-                  <td className="points">+{r.points}</td>
-                  <td className="total">{standing?.totalPoints ?? 0}</td>
+                  <td data-label="Prec.">{finished ? `${Math.round(r.accuracy * 100)}%` : "—"}</td>
+                  <td data-label="Errores" className="errors">{r?.errors ?? "—"}</td>
+                  <td data-label="Ronda" className="points">{r ? "+" + r.points : "—"}</td>
+                  <td data-label="Total" className="total">{standing?.totalPoints ?? 0}</td>
                 </tr>
               );
             })}
@@ -96,9 +80,9 @@ export function Results({ room, onNext, onLobby }: {
       </div>
 
       <div className="results-actions">
-        {room.hasNextRound ? (
-          isOwner ? (
-            <button className="btn btn-primary btn-lg" onClick={onNext}>Siguiente carrera</button>
+        {end.hasNextRound ? (
+          room.ranked ? <p className="muted">Esperando la siguiente carrera…</p> : isOwner ? (
+            <button className="btn btn-primary btn-lg" onClick={() => room.send({ t: "start" })}>Siguiente carrera</button>
           ) : (
             <p className="muted">Esperando a que el anfitrión dé salida a la siguiente…</p>
           )
@@ -108,6 +92,26 @@ export function Results({ room, onNext, onLobby }: {
       </div>
 
       <Credits />
+    </div>
+  );
+}
+
+function PhotoFinish({ end, byColor }: { end: RoundEndView; byColor: Map<number, string> }) {
+  return (
+    <div className="photo-finish">
+      {end.results.slice(0, 4).map((r) => {
+        const finished = r.status === "finished" && r.finishMs !== null;
+        const lider = end.results.find((x) => x.finishMs !== null)?.finishMs ?? 1;
+        // Cuanto más tarde llegó, más atrás queda en la foto.
+        const atras = finished ? Math.min(58, ((r.finishMs! - lider) / lider) * 110) : 62;
+        return (
+          <div className="pf-row" key={r.slot} style={{ paddingLeft: `calc(74% - ${atras}%)` }}>
+            <SaddleNumber slot={r.slot} color={byColor.get(r.slot) ?? "#91a396"} />
+            <HorseIcon slot={r.slot} size={26} />
+            <span className="pf-name">{r.nickname}</span>
+          </div>
+        );
+      })}
     </div>
   );
 }

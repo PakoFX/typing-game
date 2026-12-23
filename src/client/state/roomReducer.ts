@@ -1,0 +1,98 @@
+import {
+  DEFAULT_SETTINGS, type OfficialTyping, type PlayerView, type RoomPhase, type RoomSettings,
+  type RoundEndView, type RoundView, type ServerMessage, type TickPlayer,
+} from "../../shared/protocol";
+import { charsOf, initialState } from "../../shared/typing-rules";
+import type { SocketStatus } from "../engine/RaceSocket";
+
+export type ChatLine = Extract<ServerMessage, { t: "chat" }> & { id: number };
+
+export interface RoomState {
+  roomCode: string;
+  status: SocketStatus;
+  error: string | null;
+  mySlot: number;
+  phase: RoomPhase;
+  settings: RoomSettings;
+  ranked: boolean;
+  players: PlayerView[];
+  tick: Map<number, TickPlayer>;
+  round: RoundView | null;
+  official: OfficialTyping | null;
+  lastRound: RoundEndView | null;
+  chat: ChatLine[];
+}
+
+export function initialRoom(roomCode: string): RoomState {
+  return {
+    roomCode, status: "connecting", error: null, mySlot: -1, phase: "lobby",
+    settings: DEFAULT_SETTINGS, ranked: false, players: [], tick: new Map(),
+    round: null, official: null, lastRound: null, chat: [],
+  };
+}
+
+type Action = ServerMessage | { t: "status"; status: SocketStatus; detail?: string };
+
+function roundView({ startAt, text, phraseId, round, totalRounds, lives }: RoundView): RoundView {
+  return { startAt, text, phraseId, round, totalRounds, lives };
+}
+
+function adopt(state: RoomState, { epoch, typing }: OfficialTyping): RoomState {
+  const { index, state: run, lives, streak, done } = typing;
+  const tick = new Map(state.tick);
+  tick.set(state.mySlot, { slot: state.mySlot, index, state: run, lives, streak, done });
+  return { ...state, tick, official: { epoch, typing } };
+}
+
+export function roomReducer(s: RoomState, msg: Action): RoomState {
+  switch (msg.t) {
+    case "status":
+      return { ...s, status: msg.status, error: msg.detail ?? null };
+    case "welcome": {
+      const room: RoomState = {
+        ...initialRoom(msg.roomCode), status: "open", phase: msg.phase,
+        ranked: msg.ranked, mySlot: msg.you.slot, players: msg.players, settings: msg.settings,
+        round: msg.race && roundView(msg.race), lastRound: msg.lastRound,
+        chat: msg.roomCode === s.roomCode ? s.chat : [],
+      };
+      return msg.race ? adopt(room, msg.race) : room;
+    }
+    case "players":
+      return { ...s, players: msg.players };
+    case "settings":
+      return { ...s, settings: msg.settings };
+    case "countdown":
+      return adopt({
+        ...s, phase: "countdown", settings: msg.settings, round: roundView(msg),
+        tick: new Map(), lastRound: null, error: null,
+      }, {
+        epoch: msg.epoch,
+        typing: initialState({ text: msg.text, mode: msg.settings.mode, lives: msg.lives }),
+      });
+    case "correction":
+      return s.round ? adopt(s, msg) : s;
+    case "tick":
+      if (!s.round) return s;
+      return { ...s, phase: "running", tick: new Map(msg.players.map(p => [p.slot, p])) };
+    case "finished": {
+      if (!s.round) return s;
+      const tick = new Map(s.tick);
+      tick.set(msg.slot, {
+        lives: s.round.lives, streak: 0, state: "normal", ...tick.get(msg.slot),
+        slot: msg.slot, index: charsOf(s.round.text).length, done: true,
+      });
+      return { ...s, tick };
+    }
+    case "roundEnd":
+      return { ...s, phase: msg.hasNextRound ? "intermission" : "ended",
+        round: null, official: null, lastRound: msg };
+    case "chat":
+      return { ...s, chat: [...s.chat.slice(-99), { ...msg, id: (s.chat.at(-1)?.id ?? 0) + 1 }] };
+    case "error":
+      return { ...s, error: msg.message };
+    case "roomClosed":
+      return { ...s, status: "closed", error: `Sala cerrada: ${msg.reason}` };
+    case "pong":
+      return s;
+  }
+}
