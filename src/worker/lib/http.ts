@@ -17,6 +17,12 @@ export function readCookie(request: Request, name: string): string | null {
   return null;
 }
 
+/**
+ * Nombre real de una cookie nuestra. __Host- impide que otro sitio bajo el
+ * mismo dominio raíz la plante; exige https, así que en local no se usa.
+ */
+export const hostCookie = (request: Request, name: string) => (isSecure(request) ? `__Host-${name}` : name);
+
 export interface CookieOptions {
   maxAge?: number;
   secure: boolean;
@@ -59,7 +65,7 @@ export function isSameOrigin(request: Request): boolean {
   if (!origin) return false;
 
   try {
-    return new URL(origin).host === new URL(request.url).host;
+    return new URL(origin).origin === new URL(request.url).origin;
   } catch {
     return false;
   }

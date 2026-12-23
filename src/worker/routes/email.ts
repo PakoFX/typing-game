@@ -7,7 +7,7 @@ import { prepareSession, type SessionUser } from "../lib/session";
 import { clearThrottle, clientIp, spendAttempt } from "../lib/throttle";
 import { findToken, issueToken } from "../lib/tokens";
 import { isUniqueError } from "../lib/users";
-import { confirmPassword } from "./auth";
+import { confirmIdentity } from "./auth";
 
 const EXPIRED = "El enlace ya se usó o venció. Pide otro.";
 
@@ -61,8 +61,8 @@ export async function setEmail(request: Request, env: Env, user: SessionUser) {
   if (!check.ok) return fail(400, check.error);
 
   // Quien controla el correo controla la cuenta: una sesión abierta no basta para cambiarlo.
-  const denied = await confirmPassword(request, env, user, body.password);
-  if (denied) return denied;
+  const proof = await confirmIdentity(request, env, user, body.password);
+  if (proof instanceof Response) return proof;
 
   const email = normalizeEmail(body.email as string);
   const throttled = await mailThrottled(request, env, email);
@@ -81,11 +81,17 @@ export async function confirmEmail(request: Request, env: Env) {
   const token = await findToken(env, "confirm", (await readBody(request)).token);
   if (!token) return fail(400, EXPIRED);
   try {
-    await env.DB.batch([
-      env.DB.prepare("UPDATE users SET email = ? WHERE id = ? AND deleted_at IS NULL").bind(token.email, token.user_id),
+    const [updated] = await env.DB.batch([
+      env.DB.prepare(
+        `UPDATE users SET email = ?1 WHERE id = ?2 AND deleted_at IS NULL
+            AND EXISTS (SELECT 1 FROM auth_tokens WHERE id = ?3)`,
+      ).bind(token.email, token.user_id, token.id),
       // También los de recuperación: apuntaban al correo anterior.
-      env.DB.prepare("DELETE FROM auth_tokens WHERE user_id = ?").bind(token.user_id),
+      env.DB.prepare(
+        "DELETE FROM auth_tokens WHERE user_id = ?1 AND EXISTS (SELECT 1 FROM users WHERE id = ?1 AND email = ?2)",
+      ).bind(token.user_id, token.email),
     ]);
+    if (!updated!.meta.changes) return fail(400, EXPIRED);
   } catch (err) {
     if (isUniqueError(err)) return fail(409, "Ese correo ya está ligado a otra cuenta.");
     throw err;
@@ -144,7 +150,9 @@ export async function resetPassword(request: Request, env: Env) {
     ).bind(fresh.hash, fresh.salt, fresh.iterations, token.user_id, token.id),
     env.DB.prepare("DELETE FROM sessions WHERE user_id = ? AND EXISTS (SELECT 1 FROM auth_tokens WHERE id = ?)")
       .bind(token.user_id, token.id),
-    env.DB.prepare("DELETE FROM auth_tokens WHERE user_id = ?").bind(token.user_id),
+    env.DB.prepare(
+      "DELETE FROM auth_tokens WHERE user_id = ?1 AND EXISTS (SELECT 1 FROM users WHERE id = ?1 AND password_hash = ?2)",
+    ).bind(token.user_id, fresh.hash),
     session.insert,
   ]);
   if (!updated!.meta.changes) return fail(400, EXPIRED);

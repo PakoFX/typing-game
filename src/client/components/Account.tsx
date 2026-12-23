@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Me } from "../lib/me";
 import { post } from "../lib/api";
 import { copyToClipboard, referralUrl, storedReferrer } from "../lib/links";
+import { useForgetData } from "../state/useForgetData";
 import { useSubmit } from "../state/useSubmit";
 import { Field, FormError } from "./Field";
 import { GoogleButton } from "./GoogleButton";
@@ -9,7 +10,8 @@ import { Silks } from "./Silks";
 
 type Mode = "login" | "register" | "recover";
 
-export function Account({ me, refresh }: { me?: Me; refresh: () => Promise<unknown> }) {
+export function Account({ me }: { me?: Me }) {
+  const refresh = useForgetData();
   const [mode, setMode] = useState<Mode | null>(null);
   return (
     <section className="panel">

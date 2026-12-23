@@ -31,8 +31,8 @@ export function takeAccountLink(): AccountLink | null {
   return outcome === "ok" ? null : { kind: "google", outcome };
 }
 
-export async function goToGoogle(link = false) {
-  const { url } = await post<{ url: string }>("/api/auth/google", { link });
+export async function goToGoogle(link = false, password?: string) {
+  const { url } = await post<{ url: string }>("/api/auth/google", { link, password });
   try { sessionStorage.setItem(BACK_KEY, location.search); } catch { /* modo privado */ }
   location.assign(url);
 }

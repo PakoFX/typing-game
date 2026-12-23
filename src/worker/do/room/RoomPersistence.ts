@@ -3,6 +3,7 @@ import {
   type GhostCandidate, type MatchEnd, type MatchStart, type Rating, type RoundPersist, type RoundStart,
 } from "../persist";
 import { inheritRatings } from "../../jobs/seasons";
+import { DELETED_NAME } from "../../lib/users";
 import type { RoomTimers } from "./RoomTimers";
 
 /**
@@ -71,7 +72,7 @@ export class RoomPersistence {
     if (Date.now() < this.retryAt) return this.timers.set("persist", this.retryAt);
     while (this.jobs.length > 0) {
       try {
-        await this.write(this.jobs[0]!);
+        await this.write(await withoutDeleted(this.db, this.jobs[0]!));
       } catch (err) {
         this.attempts += 1;
         console.error(`D1 falló (${this.jobs[0]!.kind}, intento ${this.attempts})`, err);
@@ -82,7 +83,7 @@ export class RoomPersistence {
           return;
         }
         // Un trabajo que nunca entra no puede bloquear a los que vienen detrás.
-        console.error("se descarta un trabajo de D1", JSON.stringify(this.jobs[0]).slice(0, 500));
+        console.error("se descarta un trabajo de D1", jobLabel(this.jobs[0]!));
       }
       this.jobs.shift();
       this.attempts = 0;
@@ -135,4 +136,40 @@ export class RoomPersistence {
   private async save() {
     await this.storage.put(KEY, { jobs: this.jobs, attempts: this.attempts, retryAt: this.retryAt });
   }
+}
+
+/** Para los registros: sin apodos ni cuentas. */
+function jobLabel(job: PersistJob): string {
+  return `${job.kind} ${job.kind === "matchEnd" ? job.match.matchId : job.round.roundId}`;
+}
+
+/**
+ * Quien borró su cuenta con una partida a medias no debe reaparecer cuando esa
+ * partida se escriba: pasa a ser un rival sin nombre ni cuenta.
+ */
+async function withoutDeleted(db: D1Database, job: PersistJob): Promise<PersistJob> {
+  if (job.kind === "roundStart") return job;
+  const players = job.kind === "roundEnd" ? job.round.players : job.match.players;
+  const ids = players.flatMap((p) => (p.userId ? [p.userId] : []));
+  if (ids.length === 0) return job;
+  const { results } = await db.prepare(
+    `SELECT id FROM users WHERE deleted_at IS NOT NULL AND id IN (${ids.map(() => "?").join(",")})`,
+  ).bind(...ids).all<{ id: string }>();
+  if (results.length === 0) return job;
+
+  const deleted = new Set(results.map((r) => r.id));
+  const slots = new Set(players.filter((p) => p.userId && deleted.has(p.userId)).map((p) => p.slot));
+  const scrub = <T extends { slot: number; nickname: string }>(rows: T[]) =>
+    rows.map((r) => (slots.has(r.slot) ? { ...r, nickname: DELETED_NAME, ...("userId" in r ? { userId: null } : {}) } : r));
+  if (job.kind === "matchEnd") return { ...job, match: { ...job.match, players: scrub(job.match.players) } };
+  return {
+    ...job,
+    ghosts: job.ghosts.filter((g) => !deleted.has(g.userId)),
+    round: {
+      ...job.round,
+      players: scrub(job.round.players),
+      results: scrub(job.round.results),
+      keys: job.round.keys?.filter((k) => !deleted.has(k.userId)),
+    },
+  };
 }

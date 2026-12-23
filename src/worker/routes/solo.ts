@@ -158,8 +158,9 @@ export async function soloResult(request: Request, env: Env, user: SessionUser |
     batch.push(
       env.DB.prepare(
         `UPDATE ghosts SET is_pb = 0
-          WHERE user_id = ? AND phrase_id = ? AND visibility = 'private' AND is_pb = 1 AND wpm < ?`,
-      ).bind(user.id, phraseId, wpm),
+          WHERE user_id = ? AND phrase_id = ? AND visibility = 'private' AND is_pb = 1 AND wpm < ?
+            AND ${isNew}`,
+      ).bind(user.id, phraseId, wpm, attempt),
       // Privado: `phraseRecords` solo enseña tiempos que midió el servidor.
       env.DB.prepare(
         `INSERT INTO ghosts (id, user_id, phrase_id, lang, difficulty, wpm, accuracy, errors,
@@ -168,6 +169,7 @@ export async function soloResult(request: Request, env: Env, user: SessionUser |
           WHERE NOT EXISTS (
             SELECT 1 FROM ghosts
              WHERE user_id = ?2 AND phrase_id = ?3 AND visibility = 'private' AND is_pb = 1)
+            AND NOT EXISTS (SELECT 1 FROM solo_attempts WHERE id = ?1)
          ON CONFLICT(id) DO NOTHING`,
       ).bind(
         attempt, user.id, phraseId, phrase.lang, phrase.difficulty,

@@ -56,7 +56,7 @@ export function Home({ onEnter, onNavigate }: {
         </div>
       </section>
 
-      <Account me={me} refresh={mutate} />
+      <Account me={me} />
       <Credits />
     </div>
   );

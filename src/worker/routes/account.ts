@@ -3,7 +3,12 @@ import type { Env } from "../index";
 import { fail, json, readBody } from "../lib/http";
 import { destroySession, type SessionUser } from "../lib/session";
 import { noPassword } from "../lib/users";
-import { confirmPassword } from "./auth";
+import { confirmIdentity } from "./auth";
+
+const PERSONAL_TABLES = [
+  "sessions", "auth_tokens", "solo_attempts", "ghosts", "key_stats", "daily_results", "wpm_board_daily",
+  "user_stats", "elo_ratings", "elo_history", "season_final_standings",
+];
 
 /** GET /api/auth/account — solo lo ve su dueño. */
 export async function getAccount(env: Env, user: SessionUser) {
@@ -23,8 +28,8 @@ export async function deleteAccount(request: Request, env: Env, user: SessionUse
   if (typeof body.username !== "string" || normalizeUsername(body.username) !== normalizeUsername(user.username)) {
     return fail(400, "Escribe tu usuario para confirmar.");
   }
-  const denied = await confirmPassword(request, env, user, body.password);
-  if (denied) return denied;
+  const proof = await confirmIdentity(request, env, user, body.password);
+  if (proof instanceof Response) return proof;
 
   const { hash, salt } = noPassword();
   const run = (sql: string) => env.DB.prepare(sql).bind(user.id);
@@ -34,8 +39,8 @@ export async function deleteAccount(request: Request, env: Env, user: SessionUse
               google_sub = NULL, password_hash = ?, password_salt = ?, referred_by = NULL, deleted_at = ?
         WHERE id = ?`,
     ).bind(hash, salt, Date.now(), user.id),
-    ...["sessions", "auth_tokens", "solo_attempts", "ghosts", "key_stats", "daily_results", "wpm_board_daily", "user_stats", "elo_ratings"]
-      .map((table) => run(`DELETE FROM ${table} WHERE user_id = ?`)),
+    ...PERSONAL_TABLES.map((table) => run(`DELETE FROM ${table} WHERE user_id = ?`)),
+    run("UPDATE users SET referred_by = NULL WHERE referred_by = ?"),
     run("UPDATE round_results SET nickname = 'Cuenta borrada', user_id = NULL WHERE user_id = ?"),
     run("UPDATE match_results SET nickname = 'Cuenta borrada', user_id = NULL WHERE user_id = ?"),
   ]);

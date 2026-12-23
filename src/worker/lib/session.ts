@@ -1,6 +1,6 @@
 import { ulid } from "../../shared/ids";
 import type { Env } from "../index";
-import { buildCookie, clearCookie, isSecure, readCookie, sha256Hex } from "./http";
+import { buildCookie, clearCookie, hostCookie, isSecure, readCookie, sha256Hex } from "./http";
 import { newToken } from "./tokens";
 
 export const SESSION_COOKIE = "sid";
@@ -17,6 +17,8 @@ export interface SessionUser {
   flags: number;
   mount: string;
   hat: string;
+  /** Cuándo se inició esta sesión. */
+  signedInAt: number;
 }
 
 /**
@@ -65,7 +67,7 @@ export async function createSession(
 }
 
 function sessionCookie(request: Request, token: string): string {
-  return buildCookie(SESSION_COOKIE, token, {
+  return buildCookie(hostCookie(request, SESSION_COOKIE), token, {
     maxAge: Math.floor(SESSION_TTL_MS / 1000),
     secure: isSecure(request),
   });
@@ -76,7 +78,7 @@ function sessionCookie(request: Request, token: string): string {
  * o el navegador la tira a los 30 días aunque se juegue a diario.
  */
 export function renewedCookie(request: Request): string | null {
-  const token = readCookie(request, SESSION_COOKIE);
+  const token = readCookie(request, hostCookie(request, SESSION_COOKIE));
   return token ? sessionCookie(request, token) : null;
 }
 
@@ -89,14 +91,14 @@ export async function getSessionUser(
   request: Request,
   ctx: ExecutionContext,
 ): Promise<SessionUser | null> {
-  const token = readCookie(request, SESSION_COOKIE);
+  const token = readCookie(request, hostCookie(request, SESSION_COOKIE));
   if (!token) return null;
 
   const id = await sha256Hex(token);
   const now = Date.now();
 
   const row = await env.DB.prepare(
-    `SELECT s.id AS sid, s.expires_at, s.last_used_at,
+    `SELECT s.id AS sid, s.created_at, s.expires_at, s.last_used_at,
             u.id, u.username, u.role, u.flags, u.mount, u.hat, u.banned_until, u.deleted_at
        FROM sessions s
        JOIN users u ON u.id = s.user_id
@@ -105,6 +107,7 @@ export async function getSessionUser(
     .bind(id)
     .first<{
       sid: string;
+      created_at: number;
       expires_at: number;
       last_used_at: number;
       id: string;
@@ -131,15 +134,18 @@ export async function getSessionUser(
     );
   }
 
-  return { id: row.id, username: row.username, role: row.role, flags: row.flags, mount: row.mount, hat: row.hat };
+  return {
+    id: row.id, username: row.username, role: row.role, flags: row.flags, mount: row.mount, hat: row.hat,
+    signedInAt: row.created_at,
+  };
 }
 
 export async function destroySession(env: Env, request: Request): Promise<string> {
-  const token = readCookie(request, SESSION_COOKIE);
+  const token = readCookie(request, hostCookie(request, SESSION_COOKIE));
   if (token) {
     await env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(await sha256Hex(token)).run();
   }
-  return clearCookie(SESSION_COOKIE, isSecure(request));
+  return clearCookie(hostCookie(request, SESSION_COOKIE), isSecure(request));
 }
 
 /**
@@ -148,13 +154,13 @@ export async function destroySession(env: Env, request: Request): Promise<string
  * distingue jugadores dentro de una sala.
  */
 export function ensureGuestId(request: Request): { id: string; setCookie?: string } {
-  const existing = readCookie(request, GUEST_COOKIE);
+  const existing = readCookie(request, hostCookie(request, GUEST_COOKIE));
   if (existing && /^[0-9A-Z]{26}$/.test(existing)) return { id: existing };
 
   const id = ulid();
   return {
     id,
-    setCookie: buildCookie(GUEST_COOKIE, id, {
+    setCookie: buildCookie(hostCookie(request, GUEST_COOKIE), id, {
       maxAge: 365 * 24 * 60 * 60,
       secure: isSecure(request),
     }),

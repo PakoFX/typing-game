@@ -3,8 +3,8 @@ import { useSubmit } from "../state/useSubmit";
 import { FormError } from "./Field";
 import { GoogleLogo } from "./icons";
 
-export function GoogleButton({ label, link }: { label: string; link?: boolean }) {
-  const { busy, error, submit } = useSubmit(() => goToGoogle(link));
+export function GoogleButton({ label }: { label: string }) {
+  const { busy, error, submit } = useSubmit(() => goToGoogle());
   return (
     <>
       <button type="button" className="btn" disabled={busy} onClick={() => submit()}>

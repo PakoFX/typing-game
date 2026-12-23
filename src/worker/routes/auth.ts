@@ -167,21 +167,29 @@ export function me(request: Request, env: Env, user: SessionUser | null) {
   );
 }
 
+/** Sin contraseña que pedir, se exige haber entrado con Google hace poco. */
+const FRESH_SESSION_MS = 10 * 60 * 1000;
+
 /**
- * Pide la contraseña antes de algo delicado, con el mismo freno que el login:
- * con la sesión de otro no se puede ir probando. Null si puede seguir. A quien
- * entró con Google no se le pide, porque no tiene.
+ * Comprueba que sigue siendo su dueño antes de algo delicado, con el mismo
+ * freno que el login. Devuelve el hash vigente de la contraseña, o la respuesta
+ * con la que hay que rechazarlo.
  */
-export async function confirmPassword(
+export async function confirmIdentity(
   request: Request, env: Env, user: SessionUser, password: unknown,
-): Promise<Response | null> {
+): Promise<Response | Uint8Array> {
   const row = await env.DB.prepare(
     "SELECT password_hash, password_salt, kdf_iterations, has_password FROM users WHERE id = ?",
   ).bind(user.id).first<{
     password_hash: ArrayBuffer; password_salt: ArrayBuffer; kdf_iterations: number; has_password: number;
   }>();
   if (!row) return fail(401, "Sesión no válida.");
-  if (row.has_password === 0) return null;
+  const hash = new Uint8Array(row.password_hash);
+  if (row.has_password === 0) {
+    return Date.now() - user.signedInAt < FRESH_SESSION_MS
+      ? hash
+      : fail(403, "Por seguridad, cierra sesión, vuelve a entrar con Google e intenta de nuevo.");
+  }
   if (typeof password !== "string") return fail(400, "Falta la contraseña actual.");
 
   const keys = await throttleKeys(request, normalizeUsername(user.username));
@@ -192,11 +200,11 @@ export async function confirmPassword(
     });
   }
   const ok = await verifyPassword(password, {
-    hash: new Uint8Array(row.password_hash),
+    hash,
     salt: new Uint8Array(row.password_salt),
     iterations: row.kdf_iterations,
   });
-  if (ok) return null;
+  if (ok) return hash;
   await recordFailure(env, keys);
   return fail(401, "La contraseña actual no es correcta.");
 }
@@ -205,22 +213,26 @@ export async function changePassword(request: Request, env: Env, user: SessionUs
   const body = await readBody(request);
   const check = validatePassword(body.next, user.username);
   if (!check.ok) return fail(400, check.error);
-  const denied = await confirmPassword(request, env, user, body.current);
-  if (denied) return denied;
+  const current = await confirmIdentity(request, env, user, body.current);
+  if (current instanceof Response) return current;
 
   const fresh = await hashPassword(body.next as string);
   const session = await prepareSession(env, request, user.id, fresh.hash);
 
   // Cambiar la contraseña invalida toda sesión previa, incluida esta. Va en un
   // solo batch: a medias dejaría vivas las sesiones que se querían cerrar.
-  await env.DB.batch([
+  // Con dos cambios a la vez gana uno solo: el otro ya no parte del hash vigente.
+  const won = "EXISTS (SELECT 1 FROM users WHERE id = ?1 AND password_hash = ?2)";
+  const [updated] = await env.DB.batch([
     env.DB.prepare(
-      "UPDATE users SET password_hash = ?, password_salt = ?, kdf_iterations = ?, has_password = 1 WHERE id = ?",
-    ).bind(fresh.hash, fresh.salt, fresh.iterations, user.id),
-    env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id),
-    env.DB.prepare("DELETE FROM auth_tokens WHERE user_id = ?").bind(user.id),
+      `UPDATE users SET password_hash = ?, password_salt = ?, kdf_iterations = ?, has_password = 1
+        WHERE id = ? AND password_hash = ?`,
+    ).bind(fresh.hash, fresh.salt, fresh.iterations, user.id, current),
+    env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?1 AND ${won}`).bind(user.id, fresh.hash),
+    env.DB.prepare(`DELETE FROM auth_tokens WHERE user_id = ?1 AND ${won}`).bind(user.id, fresh.hash),
     session.insert,
   ]);
+  if (!updated!.meta.changes) return fail(409, "La contraseña cambió mientras tanto. Vuelve a entrar.");
 
   return json({ ok: true }, { headers: { "set-cookie": session.cookie } });
 }

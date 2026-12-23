@@ -96,6 +96,14 @@ describe("correo", () => {
   });
 });
 
+test("de dos cambios de contraseña simultáneos gana uno", async () => {
+  const cookie = await register("Doble");
+  const both = await Promise.all(["nueva-clave-larga-1", "nueva-clave-larga-2"]
+    .map((next) => post("password", { current: PASSWORD, next }, cookie)));
+  expect(both.filter((r) => r.ok)).toHaveLength(1);
+  expect(await who(cookies(both.find((r) => r.ok)!)[0]!)).toBe("Doble");
+});
+
 describe("recuperar la contraseña", () => {
   test("cambia la contraseña, cierra las demás sesiones y el enlace muere", async () => {
     const old = await register("Olvido", "olvido@correo.mx");
@@ -134,7 +142,7 @@ describe("recuperar la contraseña", () => {
 
 describe("Google", () => {
   async function flow(sub: string, email: string | null, opts: { cookie?: string; link?: boolean; claims?: object; state?: string } = {}) {
-    const start = await post("google", { link: opts.link }, opts.cookie);
+    const start = await post("google", { link: opts.link, password: PASSWORD }, opts.cookie);
     expect(start.status).toBe(200);
     const q = new URL(((await start.json()) as { url: string }).url).searchParams;
     google = {
@@ -181,6 +189,26 @@ describe("Google", () => {
 
     const other = await register("Dario");
     expect((await flow("g3", "carla@gmail.com", { cookie: other, link: true })).outcome).toBe("google-en-uso");
+  });
+
+  test("conectar pide la contraseña, y sin ella hace falta una sesión reciente", async () => {
+    const cookie = await register("Elena");
+    expect((await post("google", { link: true }, cookie)).status).toBe(400);
+    expect((await post("google", { link: true, password: "otra" }, cookie)).status).toBe(401);
+
+    const { jar } = await flow("g5", "solo@gmail.com");
+    const only = cookies(await post("google/signup", { username: "SoloGoogle" }, jar))[0]!;
+    await env.DB.prepare("UPDATE sessions SET created_at = created_at - 3600000").run();
+    expect((await post("delete", { username: "SoloGoogle" }, only)).status).toBe(403);
+    expect((await post("email", { email: "otro@correo.mx" }, only)).status).toBe(403);
+    const fresh = (await flow("g5", "solo@gmail.com")).jar;
+    expect((await post("delete", { username: "SoloGoogle" }, fresh)).status).toBe(200);
+  });
+
+  test("un correo que Google no administra no se guarda", async () => {
+    const { jar } = await flow("g6", "alguien@otro-dominio.mx");
+    const res = await post("google/signup", { username: "Externa" }, jar);
+    expect(await (await get("account", cookies(res)[0]!)).json()).toMatchObject({ email: null });
   });
 
   test("un correo que Google no verificó no se guarda", async () => {

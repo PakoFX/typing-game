@@ -1,7 +1,8 @@
 import { validateUsername } from "../../shared/auth-validate";
 import type { Env } from "../index";
-import { buildCookie, clearCookie, fail, isSecure, json, readBody, readCookie } from "../lib/http";
+import { buildCookie, clearCookie, fail, hostCookie, isSecure, json, readBody, readCookie } from "../lib/http";
 import { track } from "../lib/metrics";
+import { confirmIdentity } from "./auth";
 import { createSession, type SessionUser } from "../lib/session";
 import { findToken, issueToken, newToken } from "../lib/tokens";
 import { insertUser, isUniqueError } from "../lib/users";
@@ -16,8 +17,6 @@ export const googleEnabled = (env: Env) => Boolean(env.GOOGLE_CLIENT_ID && env.G
 /** Lo que la página sabe explicar al volver. Viaja en ?cuenta=. */
 type Outcome = "ok" | "apodo" | "conectada" | "cancelado" | "error" | "suspendida" | "correo-en-uso" | "google-en-uso";
 
-/** __Host- impide que otro sitio bajo el mismo dominio raíz plante la cookie. */
-const cookieName = (request: Request, name: string) => (isSecure(request) ? `__Host-${name}` : name);
 const FLOW = "google";
 const SIGNUP = "alta";
 
@@ -26,8 +25,13 @@ const redirectUri = (env: Env) => `${env.APP_ORIGIN}/api/auth/google/callback`;
 /** POST /api/auth/google — devuelve a dónde ir. Con `link`, conecta la cuenta abierta. */
 export async function googleStart(request: Request, env: Env, user: SessionUser | null) {
   if (!googleEnabled(env)) return fail(503, "Entrar con Google no está disponible por ahora.");
-  const { link } = await readBody(request);
-  if (link === true && !user) return fail(401, "Necesitas iniciar sesión.");
+  const { link, password } = await readBody(request);
+  if (link === true) {
+    if (!user) return fail(401, "Necesitas iniciar sesión.");
+    // Conectar es agregar otra llave a la cuenta: no basta con hallarla abierta.
+    const proof = await confirmIdentity(request, env, user, password);
+    if (proof instanceof Response) return proof;
+  }
 
   const [state, verifier, nonce] = [newToken(), newToken(), newToken()];
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
@@ -47,7 +51,7 @@ export async function googleStart(request: Request, env: Env, user: SessionUser 
   const flow = [state, verifier, nonce, link === true ? user!.id : ""].join(".");
   return json({ url: url.toString() }, {
     headers: {
-      "set-cookie": buildCookie(cookieName(request, FLOW), flow, { maxAge: 600, secure: isSecure(request) }),
+      "set-cookie": buildCookie(hostCookie(request, FLOW), flow, { maxAge: 600, secure: isSecure(request) }),
     },
   });
 }
@@ -56,14 +60,14 @@ export async function googleStart(request: Request, env: Env, user: SessionUser 
 export async function googleCallback(request: Request, env: Env, user: SessionUser | null) {
   const back = (outcome: Outcome, ...cookies: string[]) => {
     const headers = new Headers({ location: `/?cuenta=${outcome}`, "cache-control": "no-store" });
-    for (const cookie of [clearCookie(cookieName(request, FLOW), isSecure(request)), ...cookies]) {
+    for (const cookie of [clearCookie(hostCookie(request, FLOW), isSecure(request)), ...cookies]) {
       headers.append("set-cookie", cookie);
     }
     return new Response(null, { status: 302, headers });
   };
 
   const params = new URL(request.url).searchParams;
-  const [state, verifier, nonce, linkTo] = (readCookie(request, cookieName(request, FLOW)) ?? "").split(".");
+  const [state, verifier, nonce, linkTo] = (readCookie(request, hostCookie(request, FLOW)) ?? "").split(".");
   if (!googleEnabled(env) || !state || params.get("state") !== state) return back("error");
   if (params.get("error")) return back("cancelado");
 
@@ -93,12 +97,12 @@ export async function googleCallback(request: Request, env: Env, user: SessionUs
 
   // Cuenta nueva: falta que elija apodo. El suyo de Google nunca se usa.
   const token = await issueToken(env, "google", { googleSub: identity.sub, email: identity.email });
-  return back("apodo", buildCookie(cookieName(request, SIGNUP), token, { maxAge: 1800, secure: isSecure(request) }));
+  return back("apodo", buildCookie(hostCookie(request, SIGNUP), token, { maxAge: 1800, secure: isSecure(request) }));
 }
 
 /** POST /api/auth/google/signup — termina el alta con el apodo elegido. */
 export async function googleSignup(request: Request, env: Env) {
-  const token = await findToken(env, "google", readCookie(request, cookieName(request, SIGNUP)));
+  const token = await findToken(env, "google", readCookie(request, hostCookie(request, SIGNUP)));
   if (!token) return fail(400, "El registro venció. Vuelve a entrar con Google.");
   const { username, ref } = await readBody(request);
   const check = validateUsername(username);
@@ -119,14 +123,17 @@ export async function googleSignup(request: Request, env: Env) {
   await env.DB.prepare("DELETE FROM auth_tokens WHERE id = ?").bind(token.id).run();
   const headers = new Headers();
   headers.append("set-cookie", (await createSession(env, request, created.id, created.hash))!);
-  headers.append("set-cookie", clearCookie(cookieName(request, SIGNUP), isSecure(request)));
+  headers.append("set-cookie", clearCookie(hostCookie(request, SIGNUP), isSecure(request)));
   headers.set("cache-control", "no-store");
   return Response.json({ ok: true }, { headers });
 }
 
 async function linkAccount(env: Env, userId: string, { sub, email }: Identity): Promise<Outcome> {
   try {
-    await env.DB.prepare("UPDATE users SET google_sub = ? WHERE id = ?").bind(sub, userId).run();
+    const { meta } = await env.DB.prepare(
+      "UPDATE users SET google_sub = ? WHERE id = ? AND google_sub IS NULL AND deleted_at IS NULL",
+    ).bind(sub, userId).run();
+    if (!meta.changes) return "error";
   } catch (err) {
     if (isUniqueError(err)) return "google-en-uso";
     throw err;
@@ -140,7 +147,7 @@ async function linkAccount(env: Env, userId: string, { sub, email }: Identity): 
 
 interface Identity {
   sub: string;
-  /** Null si Google no lo da por verificado. */
+  /** Null si Google no administra ese buzón. */
   email: string | null;
 }
 
@@ -166,14 +173,18 @@ async function exchange(
     }
     const { id_token } = (await res.json()) as { id_token: string };
     const claims = JSON.parse(atob(id_token.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/"))) as {
-      iss?: string; aud?: string; exp?: number; nonce?: string; sub?: string; email?: string; email_verified?: boolean;
+      iss?: string; aud?: string; exp?: number; nonce?: string; sub?: string; email?: string; email_verified?: boolean; hd?: string;
     };
     const valid = ["https://accounts.google.com", "accounts.google.com"].includes(claims.iss ?? "")
       && claims.aud === env.GOOGLE_CLIENT_ID
       && (claims.exp ?? 0) * 1000 > Date.now()
       && claims.nonce === nonce;
     if (!valid || !claims.sub) return null;
-    return { sub: claims.sub, email: claims.email_verified === true && claims.email ? claims.email.toLowerCase() : null };
+    // Solo si Google administra ese buzón. En otros dominios la verificación
+    // puede ser vieja y el correo ya de otra persona: se confirma desde la ficha.
+    const email = claims.email?.toLowerCase() ?? "";
+    const owned = claims.email_verified === true && (/@(gmail|googlemail)\.com$/.test(email) || Boolean(claims.hd));
+    return { sub: claims.sub, email: owned ? email : null };
   } catch (err) {
     console.error("google token", (err as Error).name);
     return null;

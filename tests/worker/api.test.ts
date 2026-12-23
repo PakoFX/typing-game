@@ -30,7 +30,7 @@ describe("salas", () => {
   test("un invitado nuevo recibe la cookie con la que podrá volver a su sitio", async () => {
     const res = await socket("room=GHJKLM&create=1&name=Ana");
     expect(res.status).toBe(101);
-    expect(res.headers.get("set-cookie")).toMatch(/^gid=/);
+    expect(res.headers.get("set-cookie")).toMatch(/^__Host-gid=/);
     res.webSocket!.accept();
     res.webSocket!.close();
   });
@@ -38,7 +38,7 @@ describe("salas", () => {
   test("origen ajeno, inválido o cookie corrupta no provocan un 500", async () => {
     expect((await socket("room=ABCDEF", { origin: "https://otro.test" })).status).toBe(403);
     expect((await socket("room=ABCDEF", { origin: "basura" })).status).toBe(403);
-    const me = await worker.fetch(`${ORIGIN}/api/auth/me`, { headers: { cookie: "sid=%E0%A4%A" } });
+    const me = await worker.fetch(`${ORIGIN}/api/auth/me`, { headers: { cookie: "__Host-sid=%E0%A4%A" } });
     expect(me.status).toBe(200);
   });
 });

@@ -4,6 +4,9 @@ import type { Env } from "../index";
 import { track } from "./metrics";
 import { PBKDF2_ITERATIONS, type StoredPassword } from "./password";
 
+/** Lo que queda en las partidas ajenas de quien borró su cuenta. */
+export const DELETED_NAME = "Cuenta borrada";
+
 interface NewUser {
   username: string;
   /** Null si entra con Google. */

@@ -116,3 +116,21 @@ test("una partida que acaba con la temporada cerrada no mueve Elo", async () => 
   expect(await one("SELECT * FROM elo_ratings WHERE user_id = ?", f.a)).toBeNull();
   expect(await one("SELECT elo_delta FROM match_results WHERE user_id = ?", f.a)).toEqual({ elo_delta: null });
 });
+
+test("quien borró su cuenta no reaparece al escribir una partida pendiente", async () => {
+  const f = await fixture();
+  await env.DB.prepare("UPDATE users SET deleted_at = 1 WHERE id = ?").bind(f.a).run();
+  await runInDurableObject(roomStub("BORRAD"), async (_, state) => {
+    const p = new RoomPersistence(state.storage, env.DB, new RoomTimers(state.storage));
+    await p.enqueue(f.start, f.round, f.match);
+    await p.drain();
+    expect(p.pending).toBe(false);
+  });
+  for (const table of ["user_stats", "wpm_board_daily", "ghosts", "elo_ratings", "round_results", "match_results"]) {
+    expect(await one(`SELECT * FROM ${table} WHERE user_id = ?`, f.a)).toBeNull();
+  }
+  if (f.match.kind !== "matchEnd") throw 0;
+  expect(await one("SELECT COUNT(*) c FROM match_results WHERE match_id = ? AND nickname = 'Cuenta borrada'", f.match.match.matchId))
+    .toEqual({ c: 1 });
+  expect(await one("SELECT races FROM user_stats WHERE user_id = ?", f.b)).toEqual({ races: 1 });
+});

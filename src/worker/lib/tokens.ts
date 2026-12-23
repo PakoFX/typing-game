@@ -29,7 +29,8 @@ export async function issueToken(
   const token = newToken();
   const userId = data.userId ?? null;
   await env.DB.batch([
-    env.DB.prepare("DELETE FROM auth_tokens WHERE user_id = ? AND purpose = ?").bind(userId, purpose),
+    env.DB.prepare("DELETE FROM auth_tokens WHERE purpose = ? AND (user_id = ? OR google_sub = ?)")
+      .bind(purpose, userId, data.googleSub ?? null),
     env.DB.prepare(
       "INSERT INTO auth_tokens (id, purpose, user_id, email, google_sub, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
     ).bind(
