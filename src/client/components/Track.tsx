@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef } from "react";
 import type { PlayerView, TickPlayer } from "../../shared/protocol";
-import { Crown, Fire, Flag, HorseIcon, Lives, Skull } from "./icons";
+import { Crown, Fire, Flag, HorseIcon, Lives, Robot, Shield, Skull } from "./icons";
 import { SaddleNumber, Silks } from "./Silks";
 
 interface TrackProps {
@@ -37,6 +37,7 @@ export const Track = memo(function Track({ players, tick, textLength, mySlot, ma
               <span className="lane-name">
                 {p.nickname}
                 {p.isOwner && <Crown size={12} weight="fill" className="owner-mark" />}
+                {p.isBot && <Robot size={13} className="bot-mark" aria-label="Bot" />}
                 {!p.connected && <span className="lane-offline">fuera</span>}
               </span>
               {maxLives > 0 && <Lives current={t?.lives ?? maxLives} max={maxLives} />}
@@ -58,8 +59,9 @@ export const Track = memo(function Track({ players, tick, textLength, mySlot, ma
                 ) : t?.done ? (
                   <Flag size={26} weight="fill" color={p.color} />
                 ) : (
-                  <HorseIcon slot={p.slot} size={26} />
+                  <HorseIcon slot={p.slot} size={26} mount={p.mount} hat={p.hat} />
                 )}
+                {t?.shield && !t.done && <Shield size={13} weight="fill" className="shield-mark" />}
                 {t?.state === "nitro" && <Fire size={14} weight="fill" className="nitro-flame" />}
               </div>
             </div>

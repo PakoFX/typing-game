@@ -65,6 +65,8 @@ export interface JoinOptions {
   guest?: string;
   user?: string;
   ranked?: { seasonId: string; roster: string[] };
+  daily?: boolean;
+  watch?: boolean;
 }
 
 /** Entra directo al Durable Object, como si el Worker ya hubiera autenticado. */
@@ -75,6 +77,8 @@ export async function tryJoin(code: string, name: string, opts: JoinOptions = {}
       "x-auth-user": opts.user ?? "",
       "x-auth-guest": opts.user ? "" : (opts.guest ?? name),
       "x-auth-name": name,
+      "x-daily": opts.daily ? "1" : "",
+      "x-watch": opts.watch ? "1" : "",
       "x-ranked": opts.ranked ? JSON.stringify(opts.ranked) : "",
     },
   });

@@ -185,3 +185,14 @@ kbd {
 /* El fantasma se posiciona cuadro a cuadro desde su grabación: una transición
    encima lo haría ir con retraso sobre su propio tiempo. */
 .lane-ghost { transition: none; }
+
+/* Montura y sombrero: el sombrero va encima, sin voltearse con el sprite. */
+.mount { position: relative; display: inline-block; line-height: 1; }
+.mount-hat { position: absolute; left: 50%; top: -0.3em; translate: -50% 0; font-size: 0.52em; }
+.shield-mark { color: #8ecbff; margin-left: -4px; }
+.bot-mark { color: var(--chalk); margin-left: 4px; vertical-align: -2px; }
+
+/* --- poderes --- */
+.powers { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin-bottom: 16px; }
+.power-ready { border-color: var(--sodium); color: var(--sodium); }
+.power-note { margin: 0; flex: 1 1 200px; color: var(--chalk); font-size: 0.88rem; }

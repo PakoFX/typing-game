@@ -9,6 +9,9 @@ export interface RoomEntry {
   name: string;
   create: boolean;
   ranked?: boolean;
+  daily?: boolean;
+  /** Solo mirar, sin ocupar lugar. */
+  watch?: boolean;
 }
 
 interface RaceSocketOptions extends RoomEntry {
@@ -42,7 +45,9 @@ export class RaceSocket {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const params = new URLSearchParams({ room: this.opts.roomCode, name: this.opts.name });
     if (create) params.set("create", "1");
-    if (this.opts.ranked) params.set("ranked", "1");
+    for (const flag of ["ranked", "daily", "watch"] as const) {
+      if (this.opts[flag]) params.set(flag, "1");
+    }
 
     const ws = new WebSocket(`${proto}//${location.host}/ws/room?${params}`);
     this.ws = ws;

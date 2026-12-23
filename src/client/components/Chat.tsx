@@ -4,7 +4,8 @@ import { HorseIcon } from "./icons";
 
 interface ChatProps {
   lines: ChatLine[];
-  onSend: (text: string) => void;
+  /** Sin esto el chat es de solo lectura. */
+  onSend?: (text: string) => void;
   active: boolean;
   onFocus?: () => void;
   onLeave?: () => void;
@@ -27,7 +28,7 @@ export const Chat = memo(function Chat({ lines, onSend, active, onFocus, onLeave
 
   function submit() {
     const text = draft.trim();
-    if (text) onSend(text);
+    if (text) onSend?.(text);
     setDraft("");
   }
 
@@ -48,7 +49,7 @@ export const Chat = memo(function Chat({ lines, onSend, active, onFocus, onLeave
         ))}
       </div>
 
-      <input
+      {onSend && <input
         ref={inputRef}
         onFocus={onFocus}
         aria-label="Mensaje de chat"
@@ -68,7 +69,7 @@ export const Chat = memo(function Chat({ lines, onSend, active, onFocus, onLeave
             onLeave();
           }
         }}
-      />
+      />}
     </div>
   );
 });

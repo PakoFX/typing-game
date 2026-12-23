@@ -11,7 +11,7 @@ import type { RunState, TypingMode, TypingState } from "./typing-rules";
  * bugs de ganador y cierra el agujero de confianza de LOSE_LIFE.
  */
 
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 export const MAX_PLAYERS_PER_ROOM = MAX_PLAYERS;
 
 /** Códigos de cierre propios. El cliente NO reintenta la conexión ante ninguno. */
@@ -27,7 +27,18 @@ export interface RoomSettings {
   category: string;
   difficulty: "facil" | "normal" | "dificil";
   mode: TypingMode;
+  /** Lodo y escudo. Solo en partidas casuales. */
+  powers: boolean;
 }
+
+export type PowerKind = "mud" | "shield";
+
+/** Palabras limpias seguidas que dan un poder. */
+export const STREAK_FOR_POWER = 4;
+
+/** Velocidad media de cada nivel de bot. */
+export const BOT_WPM = { facil: 25, normal: 45, dificil: 75, leyenda: 110 } as const;
+export type BotLevel = keyof typeof BOT_WPM;
 
 export const DEFAULT_SETTINGS: RoomSettings = {
   totalRounds: 3,
@@ -36,6 +47,7 @@ export const DEFAULT_SETTINGS: RoomSettings = {
   category: "historia",
   difficulty: "normal",
   mode: "normal",
+  powers: false,
 };
 
 export type RoomPhase = "lobby" | "countdown" | "running" | "scoring" | "intermission" | "ended";
@@ -49,6 +61,10 @@ export interface PlayerView {
   isReady: boolean;
   connected: boolean;
   totalPoints: number;
+  isBot: boolean;
+  /** Identificadores de src/shared/stable.ts. */
+  mount: string;
+  hat: string;
 }
 
 // ------------------------------------------------------- cliente → servidor
@@ -72,6 +88,11 @@ export type ClientMessage =
    */
   | { t: "keys"; epoch: number; n: number; ev: number[] }
   | { t: "chat"; text: string }
+  | { t: "addBot"; level: BotLevel }
+  | { t: "removeBot"; slot: number }
+  /** Vuelve al lobby con la misma gente, al terminar la partida. */
+  | { t: "rematch" }
+  | { t: "power"; kind: PowerKind }
   | { t: "leave" };
 
 // ------------------------------------------------------- servidor → cliente
@@ -105,6 +126,9 @@ export interface TickPlayer {
   lives: number;
   streak: number;
   done: boolean;
+  /** Tiene un poder listo para usar. */
+  charge: boolean;
+  shield: boolean;
 }
 
 /** Lo que hace falta para pintar una ronda en curso, también al reconectarse. */
@@ -144,6 +168,10 @@ export type ServerMessage =
       round: number;
       serverTime: number;
       ranked: boolean;
+      /** Reto del día: se corre a solas y la frase es la misma para todos. */
+      daily: boolean;
+      /** Solo mira: no tiene caballo ni puede mandar nada. `you.slot` es -1. */
+      watching: boolean;
       /** Solo en countdown/running: la ronda en curso y tu estado en ella. */
       race: (RoundView & OfficialTyping) | null;
       /** Solo en intermission/ended: el último cierre. */
@@ -156,6 +184,7 @@ export type ServerMessage =
   | { t: "tick"; ts: number; players: TickPlayer[] }
   | { t: "finished"; slot: number; rank: number; finishMs: number; wpm: number }
   | ({ t: "roundEnd" } & RoundEndView)
+  | { t: "power"; kind: PowerKind; from: number; to: number; blocked: boolean }
   | { t: "chat"; slot: number; nickname: string; color: string; text: string; ts: number }
   /**
    * El servidor no aplicó algo que mandaste. Adopta `typing`, tira lo pendiente
@@ -212,6 +241,20 @@ export function parseClientMessage(raw: unknown): ClientMessage | null {
     case "start":
       return { t: "start" };
 
+    case "rematch":
+      return { t: "rematch" };
+
+    case "addBot":
+      return typeof data.level === "string" && Object.hasOwn(BOT_WPM, data.level)
+        ? { t: "addBot", level: data.level as BotLevel }
+        : null;
+
+    case "removeBot":
+      return Number.isSafeInteger(data.slot) ? { t: "removeBot", slot: data.slot as number } : null;
+
+    case "power":
+      return data.kind === "mud" || data.kind === "shield" ? { t: "power", kind: data.kind } : null;
+
     case "keys": {
       if (!Number.isSafeInteger(data.n) || !Number.isSafeInteger(data.epoch)) return null;
       if (!Array.isArray(data.ev)) return null;
@@ -250,4 +293,11 @@ export interface QueueStatus {
   status: "queued" | "matched" | "idle";
   roomCode: string | null;
   waiting: number;
+}
+
+/** Respuesta de /api/daily. */
+export interface DailyBoard {
+  day: string;
+  rows: { username: string; finishMs: number; wpm: number; accuracy: number; attempts: number }[];
+  mine: { finishMs: number; wpm: number; attempts: number; place: number } | null;
 }

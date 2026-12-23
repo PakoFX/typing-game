@@ -12,15 +12,23 @@
 export interface EntryParams {
   roomCode: string | null;
   referrer: string | null;
+  /** Sala que se quiere mirar sin jugar. */
+  watchCode: string | null;
+  daily: boolean;
 }
 
 export function readEntryParams(search = location.search): EntryParams {
   const p = new URLSearchParams(search);
-  const sala = (p.get("sala") ?? "").toUpperCase();
+  const code = (name: string) => {
+    const value = (p.get(name) ?? "").toUpperCase();
+    return /^[A-Z0-9]{6}$/.test(value) ? value : null;
+  };
   const de = (p.get("de") ?? "").trim();
 
   return {
-    roomCode: /^[A-Z0-9]{6}$/.test(sala) ? sala : null,
+    roomCode: code("sala"),
+    watchCode: code("ver"),
+    daily: p.get("reto") === "1",
     referrer: de.length > 0 && de.length <= 15 ? de : null,
   };
 }
@@ -31,6 +39,12 @@ export function inviteUrl(roomCode: string, referrer?: string | null): string {
   if (referrer) url.searchParams.set("de", referrer);
   return url.toString();
 }
+
+export function watchUrl(roomCode: string): string {
+  return `${location.origin}/?ver=${roomCode}`;
+}
+
+export const dailyUrl = () => `${location.origin}/?reto=1`;
 
 export function referralUrl(username: string): string {
   const url = new URL(location.origin);

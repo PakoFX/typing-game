@@ -1,7 +1,7 @@
 import { normalizeUsername, validatePassword, validateUsername } from "../../shared/auth-validate";
 import { ulid } from "../../shared/ids";
 import type { Env } from "../index";
-import { fail, json, sha256Hex } from "../lib/http";
+import { fail, json, readBody, sha256Hex } from "../lib/http";
 import { dummyVerify, hashPassword, verifyPassword, PBKDF2_ITERATIONS } from "../lib/password";
 import {
   createSession,
@@ -21,25 +21,16 @@ interface Credentials {
   ref?: unknown;
 }
 
-async function readBody(request: Request): Promise<Credentials> {
-  try {
-    const body = await request.json();
-    return typeof body === "object" && body !== null ? (body as Credentials) : {};
-  } catch {
-    return {};
-  }
-}
-
 /** La IP nunca se guarda ni se compara en claro; solo su hash, como clave de cubo. */
 async function throttleKeys(request: Request, usernameNorm: string): Promise<string[]> {
   const ip = request.headers.get("cf-connecting-ip") ?? "local";
   return [`u:${usernameNorm}`, `ip:${(await sha256Hex(ip)).slice(0, 32)}`];
 }
 
-const publicUser = (u: SessionUser) => ({ id: u.id, username: u.username, role: u.role });
+const publicUser = (u: Pick<SessionUser, "id" | "username" | "role">) => ({ id: u.id, username: u.username, role: u.role });
 
 export async function register(request: Request, env: Env) {
-  const { username, password, ref: body_ref } = await readBody(request);
+  const { username, password, ref: body_ref }: Credentials = await readBody(request);
 
   const userCheck = validateUsername(username);
   if (!userCheck.ok) return fail(400, userCheck.error);
@@ -84,7 +75,7 @@ export async function register(request: Request, env: Env) {
 }
 
 export async function login(request: Request, env: Env) {
-  const { username, password } = await readBody(request);
+  const { username, password }: Credentials = await readBody(request);
   if (typeof username !== "string" || typeof password !== "string") {
     return fail(400, "Usuario y contraseña son obligatorios.");
   }

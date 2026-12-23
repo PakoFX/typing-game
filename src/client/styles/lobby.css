@@ -71,3 +71,21 @@
 .chat-text { color: var(--chalk); min-width: 0; overflow-wrap: anywhere; }
 .chat-input { width: 100%; border: 0; border-top: 1px solid var(--turf-line); padding: 10px 12px; background: var(--turf-night); color: var(--rail); font-family: inherit; }
 .chat-input:focus { outline: none; border-top-color: var(--sodium); }
+
+.bots small { opacity: 0.8; }
+
+/* --------------------------------------------------------------- establo */
+
+.stable-preview { text-align: center; padding-top: 34px; }
+.shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 9px; }
+.shelf-item {
+  display: flex; flex-direction: column; align-items: center; gap: 5px; min-height: 44px; padding: 12px 8px;
+  background: var(--turf-night); border: 1px solid var(--turf-line); color: var(--rail);
+  font: inherit; font-size: 0.86rem; cursor: pointer;
+}
+.shelf-item.on { border-color: var(--sodium); background: var(--turf-lit); }
+.shelf-item:focus-visible { outline: 2px solid var(--sodium); outline-offset: 2px; }
+.shelf-item:disabled { cursor: not-allowed; color: var(--chalk); }
+.shelf-item:disabled .shelf-emoji { filter: grayscale(1); opacity: 0.4; }
+.shelf-emoji { font-size: 1.9rem; line-height: 1.2; }
+.shelf-item small { color: var(--chalk); font-size: 0.74rem; }

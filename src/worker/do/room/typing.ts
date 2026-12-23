@@ -1,5 +1,5 @@
 import { MIN_MS_PER_CHAR } from "../../../shared/constants";
-import { decodeKeyEvents } from "../../../shared/protocol";
+import { decodeKeyEvents, STREAK_FOR_POWER } from "../../../shared/protocol";
 import { applyEvent, initialState, type TypingConfig } from "../../../shared/typing-rules";
 import type { SlotRun } from "./types";
 
@@ -17,6 +17,8 @@ export function newRun(config: TypingConfig): SlotRun {
     exitSeq: null,
     charTimes: [],
     errorLog: [],
+    charge: false,
+    shield: false,
   };
 }
 
@@ -37,6 +39,7 @@ export function applyFrame(
 ): boolean {
   if (frame.n !== run.lastN + 1) return false; // se perdió un frame
   run.lastN = frame.n;
+  let exact = true;
 
   for (const event of decodeKeyEvents(frame.ev, run.clock)) {
     run.clock = event.at;
@@ -49,6 +52,10 @@ export function applyFrame(
     const before = run.typing;
     run.typing = applyEvent(config, before, { at, code: event.code });
     run.lastAt = at;
+    // Con el reloj recortado, los dos pueden discrepar sobre si el tropiezo ya
+    // había terminado: ante la duda, manda el estado oficial.
+    if (at !== event.at && before.trippedUntil !== null) exact = false;
+    if (run.typing.streak > before.streak && run.typing.streak % STREAK_FOR_POWER === 0) run.charge = true;
 
     if (run.typing.index > before.index) run.charTimes.push(at);
     else if (run.typing.errors > before.errors && run.errorLog.length < MAX_LOGGED_ERRORS) {
@@ -56,7 +63,7 @@ export function applyFrame(
     }
     if (run.typing.done) break;
   }
-  return true;
+  return exact;
 }
 
 /** Prepara la época siguiente: el cliente vuelve a contar frames y tiempo desde cero. */

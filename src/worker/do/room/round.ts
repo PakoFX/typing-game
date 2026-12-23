@@ -6,7 +6,8 @@ import type { RoomState, Slot } from "./types";
 
 /** ¿Queda alguien corriendo? Sin corredores no hay ronda que cerrar. */
 export function isRoundOver(slots: readonly Slot[]): boolean {
-  const racers = slots.filter((s) => s.run !== null);
+  // A los bots no se les espera: su llegada ya se conoce.
+  const racers = slots.filter((s) => s.run !== null && s.bot === null);
   return racers.length > 0 && racers.every((s) => s.run!.status !== null);
 }
 

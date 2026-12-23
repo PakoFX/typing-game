@@ -2,6 +2,8 @@ import { changePassword, login, logout, me, register } from "./routes/auth";
 import { randomPhrase } from "./routes/phrases";
 import { leaderboard, profile } from "./routes/boards";
 import { personalBest, phraseRecords, soloResult } from "./routes/solo";
+import { dailyBoard } from "./routes/daily";
+import { getStable, saveStable } from "./routes/stable";
 import { rankedLeave, rankedQueue, rankedStatus } from "./routes/ranked";
 import { handleRoomSocket } from "./routes/room-socket";
 import { gc, rolloverSeasons } from "./jobs/seasons";
@@ -58,6 +60,13 @@ export default {
           return await leaderboard(request, env);
         case "GET /api/profile":
           return await profile(request, env, await getSessionUser(env, request, ctx));
+
+        case "GET /api/daily":
+          return await dailyBoard(env, await getSessionUser(env, request, ctx));
+        case "GET /api/stable":
+          return await getStable(env, await getSessionUser(env, request, ctx));
+        case "POST /api/stable":
+          return await saveStable(request, env, await getSessionUser(env, request, ctx));
 
         case "GET /api/ghosts/pb":
           return await personalBest(request, env, await getSessionUser(env, request, ctx));

@@ -6,10 +6,12 @@ import { Profile } from "./screens/Profile";
 import { Boards } from "./screens/Boards";
 import { Home } from "./screens/Home";
 import { Ranked } from "./screens/Ranked";
+import { Daily } from "./screens/Daily";
+import { Stable } from "./screens/Stable";
 import { Solo } from "./screens/Solo";
 import type { RoomEntry } from "./engine/RaceSocket";
 
-export type View = "home" | "boards" | "profile" | "solo" | "ranked";
+export type View = "home" | "boards" | "profile" | "solo" | "ranked" | "daily" | "stable";
 
 export function App() {
   const [view, setView] = useState<View>("home");
@@ -24,6 +26,11 @@ export function App() {
   ) :
     view === "boards" ? <Boards onBack={home} /> :
     view === "profile" ? <Profile onBack={home} /> :
+    view === "stable" ? <Stable onBack={home} /> :
+    view === "daily" ? (
+      <Daily onBack={home}
+        onStart={(roomCode) => setEntry({ roomCode, name: "", create: true, daily: true })} />
+    ) :
     view === "solo" ? <Solo onBack={home} /> :
     view === "ranked" ? (
       <Ranked
@@ -32,7 +39,7 @@ export function App() {
       />
     ) : (
       <Home
-        onEnter={(roomCode, name, create) => setEntry({ roomCode, name, create })}
+        onEnter={setEntry}
         onNavigate={setView}
       />
     );

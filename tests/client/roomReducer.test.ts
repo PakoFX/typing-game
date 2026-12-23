@@ -6,7 +6,7 @@ import { initialState } from "../../src/shared/typing-rules";
 const welcome: Extract<ServerMessage, { t: "welcome" }> = {
   t: "welcome", version: PROTOCOL_VERSION, you: { slot: 2, userId: null },
   roomCode: "SALA02", phase: "lobby", settings: DEFAULT_SETTINGS, players: [],
-  round: 0, serverTime: 0, ranked: true, race: null, lastRound: null,
+  round: 0, serverTime: 0, ranked: true, daily: false, watching: false, race: null, lastRound: null,
 };
 const round = { startAt: 100, text: "🏇a", phraseId: "x", round: 1, totalRounds: 2, lives: 3 };
 const typing = { ...initialState({ ...round, mode: "normal" }), index: 1, errors: 2 };

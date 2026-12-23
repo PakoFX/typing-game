@@ -1,4 +1,4 @@
-import type { RoomPhase, RoomSettings, RoundEndView, StandingView } from "../../../shared/protocol";
+import type { BotLevel, RoomPhase, RoomSettings, RoundEndView, StandingView } from "../../../shared/protocol";
 import type { FinishStatus, RankedEntry } from "../../../shared/scoring";
 import type { TypingState } from "../../../shared/typing-rules";
 
@@ -21,6 +21,9 @@ export interface SlotRun {
    */
   charTimes: number[];
   errorLog: [number, number][];
+  /** Poder ganado con la racha, listo para usarse. No se acumulan. */
+  charge: boolean;
+  shield: boolean;
 }
 
 export interface Slot {
@@ -44,6 +47,12 @@ export interface Slot {
   run: SlotRun | null;
   /** WPM de cada ronda terminada, para la media de la partida. */
   wpms: number[];
+  mount: string;
+  hat: string;
+  /** Null si es una persona. */
+  bot: BotLevel | null;
+  /** Solo bots: el instante de cada tecla en esta ronda. */
+  plan: number[];
 }
 
 export interface RoomState {
@@ -62,6 +71,8 @@ export interface RoomState {
   roundId: string | null;
   /** Solo en ranked: la temporada y las cuentas que emparejó el Matchmaker. */
   ranked: { seasonId: string; roster: string[] } | null;
+  /** Reto del día: la fecha que se corre, o null si es otra sala. */
+  daily: string | null;
   history: RankedEntry[][];
   standings: StandingView[];
   lastRound: RoundEndView | null;

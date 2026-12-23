@@ -1,12 +1,13 @@
-import type { RoomSettings } from "../../shared/protocol";
+import { BOT_WPM, type BotLevel, type RoomSettings } from "../../shared/protocol";
+import { MAX_PLAYERS } from "../../shared/constants";
 import { useRef, useState } from "react";
 import { Chat } from "../components/Chat";
 import { Credits } from "../components/Credits";
 import {
-  CheckCircle, ClipboardText, Crown, Gear, HorseIcon, Hourglass, PaintBrush,
+  CheckCircle, ClipboardText, Crown, Eye, Gear, Hourglass, PaintBrush, Robot, X,
 } from "../components/icons";
 import { SaddleNumber, Silks } from "../components/Silks";
-import { copyToClipboard, inviteUrl } from "../lib/links";
+import { copyToClipboard, inviteUrl, watchUrl } from "../lib/links";
 import type { RoomModel } from "../state/useRoomConnection";
 
 const COLOR_NAMES = ["Rojo", "Azul", "Verde", "Amarillo", "Violeta", "Naranja"];
@@ -45,6 +46,7 @@ export function Lobby({ room, onLeave }: { room: RoomModel; onLeave: () => void 
           {copied ? <CheckCircle size={15} weight="fill" /> : <ClipboardText size={15} />}
           {copied ? "Copiado" : "Copiar invitación"}
         </button>
+        <CopyWatchLink code={room.roomCode} hidden={room.ranked} />
       </header>
 
       <Participants room={room} />
@@ -78,6 +80,38 @@ export function Lobby({ room, onLeave }: { room: RoomModel; onLeave: () => void 
       </div>
 
       <Credits />
+    </div>
+  );
+}
+
+function CopyWatchLink({ code, hidden }: { code: string; hidden: boolean }) {
+  const [copied, setCopied] = useState(false);
+  if (hidden) return null;
+  return (
+    <button className="btn btn-ghost" onClick={async () => {
+      setCopied(await copyToClipboard(watchUrl(code)));
+      setTimeout(() => setCopied(false), 1600);
+    }}>
+      <Eye size={15} /> {copied ? "Copiado" : "Enlace para mirar"}
+    </button>
+  );
+}
+
+const BOT_LEVELS: [BotLevel, string][] = [
+  ["facil", "Tranquilo"], ["normal", "Normal"], ["dificil", "Rápido"], ["leyenda", "Leyenda"],
+];
+
+function AddBots({ room }: { room: RoomModel }) {
+  const full = room.players.length >= MAX_PLAYERS;
+  return (
+    <div className="row bots">
+      <span className="row-label"><Robot size={15} /> Agregar bot</span>
+      {BOT_LEVELS.map(([level, label]) => (
+        <button key={level} className="btn btn-sm btn-ghost" disabled={full}
+          onClick={() => room.send({ t: "addBot", level })}>
+          {label} <small>{BOT_WPM[level]} WPM</small>
+        </button>
+      ))}
     </div>
   );
 }
@@ -146,6 +180,15 @@ function RoomRules({ room, isOwner }: { room: RoomModel; isOwner: boolean }) {
             <option value={120}>120 s</option>
           </select>
         </label>
+
+        <label>
+          Poderes
+          <select value={room.settings.powers ? "si" : "no"} disabled={!isOwner}
+                  onChange={(e) => patch({ powers: e.target.value === "si" })}>
+            <option value="no">Sin poderes</option>
+            <option value="si">Lodo y escudo</option>
+          </select>
+        </label>
       </div>
     </section>
   );
@@ -169,14 +212,20 @@ function Participants({ room }: { room: RoomModel }) {
             <Silks slot={p.slot} color={p.color} size={24} title={`Colores de ${p.nickname}`} />
             <span className="player-name">{p.nickname}</span>
             {p.isOwner && <Crown size={14} weight="fill" className="owner-mark" />}
-            {p.isGuest && <span className="tag">invitado</span>}
+            {p.isBot && <span className="tag">bot</span>}
+            {p.isGuest && !p.isBot && <span className="tag">invitado</span>}
             <span className={`status ${p.isReady ? "ok" : "wait"}`}>
               {p.isReady ? <CheckCircle size={15} weight="fill" /> : <Hourglass size={15} />}
               {p.isReady ? "Listo" : "Esperando"}
             </span>
+            {p.isBot && me?.isOwner && (
+              <button className="btn btn-sm btn-ghost" aria-label={`Quitar a ${p.nickname}`}
+                onClick={() => room.send({ t: "removeBot", slot: p.slot })}><X size={14} /></button>
+            )}
           </li>
         ))}
       </ul>
+      {me?.isOwner && !room.ranked && <AddBots room={room} />}
 
       <div className="row">
         <input

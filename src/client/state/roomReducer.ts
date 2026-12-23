@@ -15,19 +15,23 @@ export interface RoomState {
   phase: RoomPhase;
   settings: RoomSettings;
   ranked: boolean;
+  daily: boolean;
+  watching: boolean;
   players: PlayerView[];
   tick: Map<number, TickPlayer>;
   round: RoundView | null;
   official: OfficialTyping | null;
   lastRound: RoundEndView | null;
   chat: ChatLine[];
+  /** El último poder usado en la ronda. */
+  power: Extract<ServerMessage, { t: "power" }> | null;
 }
 
 export function initialRoom(roomCode: string): RoomState {
   return {
     roomCode, status: "connecting", error: null, mySlot: -1, phase: "lobby",
-    settings: DEFAULT_SETTINGS, ranked: false, players: [], tick: new Map(),
-    round: null, official: null, lastRound: null, chat: [],
+    settings: DEFAULT_SETTINGS, ranked: false, daily: false, watching: false, players: [], tick: new Map(),
+    round: null, official: null, lastRound: null, chat: [], power: null,
   };
 }
 
@@ -38,9 +42,11 @@ function roundView({ startAt, text, phraseId, round, totalRounds, lives }: Round
 }
 
 function adopt(state: RoomState, { epoch, typing }: OfficialTyping): RoomState {
+  if (state.watching) return { ...state, official: { epoch, typing } };
   const { index, state: run, lives, streak, done } = typing;
   const tick = new Map(state.tick);
-  tick.set(state.mySlot, { slot: state.mySlot, index, state: run, lives, streak, done });
+  const { charge = false, shield = false } = tick.get(state.mySlot) ?? {};
+  tick.set(state.mySlot, { charge, shield, slot: state.mySlot, index, state: run, lives, streak, done });
   return { ...state, tick, official: { epoch, typing } };
 }
 
@@ -51,7 +57,7 @@ export function roomReducer(s: RoomState, msg: Action): RoomState {
     case "welcome": {
       const room: RoomState = {
         ...initialRoom(msg.roomCode), status: "open", phase: msg.phase,
-        ranked: msg.ranked, mySlot: msg.you.slot, players: msg.players, settings: msg.settings,
+        ranked: msg.ranked, daily: msg.daily, watching: msg.watching, mySlot: msg.you.slot, players: msg.players, settings: msg.settings,
         round: msg.race && roundView(msg.race), lastRound: msg.lastRound,
         chat: msg.roomCode === s.roomCode ? s.chat : [],
       };
@@ -64,7 +70,7 @@ export function roomReducer(s: RoomState, msg: Action): RoomState {
     case "countdown":
       return adopt({
         ...s, phase: "countdown", settings: msg.settings, round: roundView(msg),
-        tick: new Map(), lastRound: null, error: null,
+        tick: new Map(), lastRound: null, error: null, power: null,
       }, {
         epoch: msg.epoch,
         typing: initialState({ text: msg.text, mode: msg.settings.mode, lives: msg.lives }),
@@ -78,7 +84,7 @@ export function roomReducer(s: RoomState, msg: Action): RoomState {
       if (!s.round) return s;
       const tick = new Map(s.tick);
       tick.set(msg.slot, {
-        lives: s.round.lives, streak: 0, state: "normal", ...tick.get(msg.slot),
+        lives: s.round.lives, streak: 0, state: "normal", charge: false, shield: false, ...tick.get(msg.slot),
         slot: msg.slot, index: charsOf(s.round.text).length, done: true,
       });
       return { ...s, tick };
@@ -86,6 +92,8 @@ export function roomReducer(s: RoomState, msg: Action): RoomState {
     case "roundEnd":
       return { ...s, phase: msg.hasNextRound ? "intermission" : "ended",
         round: null, official: null, lastRound: msg };
+    case "power":
+      return { ...s, power: msg };
     case "chat":
       return { ...s, chat: [...s.chat.slice(-99), { ...msg, id: (s.chat.at(-1)?.id ?? 0) + 1 }] };
     case "error":

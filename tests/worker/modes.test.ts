@@ -1,0 +1,260 @@
+import { beforeEach, describe, expect, test } from "vitest";
+import { roomCode } from "../../src/shared/ids";
+import { STREAK_FOR_POWER } from "../../src/shared/protocol";
+import { dailyPhrase, mexicoDay } from "../../src/worker/lib/daily";
+import { planRun } from "../../src/worker/do/room/bots";
+import { createUser, env, inside, join, one, openGate, ORIGIN, tryJoin, until, worker } from "./helpers";
+
+let code: string;
+beforeEach(() => { code = roomCode(); });
+
+describe("bots", () => {
+  test("el plan respeta la velocidad del nivel y nunca retrocede", () => {
+    const text = "palabra ".repeat(25);
+    for (const [level, wpm] of [["facil", 25], ["leyenda", 110]] as const) {
+      const plan = planRun(text, level);
+      expect(plan).toHaveLength(text.length);
+      expect(plan.every((at, i) => i === 0 || at >= plan[i - 1]!)).toBe(true);
+      const real = text.length / 5 / (plan.at(-1)! / 60_000);
+      expect(Math.abs(real - wpm) / wpm).toBeLessThan(0.13);
+    }
+  });
+
+  test("solo el dueño los agrega; ceden su lugar a una persona", async () => {
+    const ana = await join(code, "Ana");
+    const beto = await join(code, "Beto");
+    beto.send({ t: "addBot", level: "normal" });
+    for (let i = 0; i < 6; i++) ana.send({ t: "addBot", level: "normal" });
+    await until(() => ana.last("players")?.players.length === 6, "sala llena");
+    expect(ana.last("players")!.players.filter((p) => p.isBot)).toHaveLength(4);
+
+    await join(code, "Caro");
+    const names = ana.last("players")!.players;
+    expect(names).toHaveLength(6);
+    expect(names.some((p) => p.nickname === "Caro")).toBe(true);
+  });
+
+  test("corren solos, y al llegar la persona no hay que esperarlos", async () => {
+    const ana = await join(code, "Ana");
+    ana.send({ t: "addBot", level: "facil" });
+    ana.send({ t: "addBot", level: "leyenda" });
+    ana.send({ t: "start" });
+    const cd = await ana.wait("countdown");
+    await openGate(code, 3_000);
+    await until(() => (ana.last("tick")?.players[2]?.index ?? 0) > 5, "avance del bot");
+    ana.type(cd.text, cd.epoch);
+    const end = await ana.wait("roundEnd");
+    expect(end.results).toHaveLength(3);
+    expect(end.results.every((r) => r.status === "finished" && r.wpm > 0)).toBe(true);
+    expect(end.results.at(-1)!.slot).toBe(1);
+  });
+
+  test("ganarles no cuenta como victoria", async () => {
+    const id = await createUser("Ana");
+    const ana = await join(code, "Ana", { user: id });
+    ana.send({ t: "settings", settings: { totalRounds: 1 } });
+    ana.send({ t: "addBot", level: "facil" });
+    ana.send({ t: "start" });
+    const cd = await ana.wait("countdown");
+    await openGate(code, 10_000);
+    ana.type(cd.text, cd.epoch);
+    await ana.wait("roundEnd");
+    await inside(code, (r) => r.persistence.drain());
+    expect(await one("SELECT races, matches, wins FROM user_stats WHERE user_id = ?", id))
+      .toEqual({ races: 1, matches: 0, wins: 0 });
+  });
+
+  test("si las personas se van, la ronda termina y nadie bot queda al mando", async () => {
+    const ana = await join(code, "Ana");
+    const beto = await join(code, "Beto");
+    ana.send({ t: "addBot", level: "facil" });
+    ana.send({ t: "start" });
+    await ana.wait("countdown");
+    await openGate(code, 1000);
+    ana.send({ t: "leave" });
+    await until(() => beto.last("players")?.players.find((p) => p.nickname === "Beto")?.isOwner, "relevo");
+    beto.send({ t: "leave" });
+    await until(() => beto.closed, "salida");
+    expect(await inside(code, (r) => r.room.phase)).toBe("intermission");
+    expect(await inside(code, (r) => r.slots.find((s) => s.bot)!.isOwner)).toBe(false);
+  });
+});
+
+describe("revancha", () => {
+  test("vuelve al lobby con la misma gente, desde cero, y se puede jugar otra", async () => {
+    const ana = await join(code, "Ana");
+    const beto = await join(code, "Beto");
+    ana.send({ t: "settings", settings: { totalRounds: 1 } });
+    ana.send({ t: "start" });
+    await ana.wait("countdown");
+    await openGate(code);
+    beto.send({ t: "rematch" }); // a media carrera no vale
+    await inside(code, (r) => r.onTimer("hardCap"));
+    await beto.wait("roundEnd");
+    const first = await inside(code, (r) => r.room.matchId);
+
+    beto.send({ t: "rematch" }); // no es el dueño
+    const seen = beto.inbox.length;
+    ana.send({ t: "rematch" });
+    expect(await beto.wait("welcome", seen)).toMatchObject({ phase: "lobby", round: 0, lastRound: null });
+    ana.send({ t: "start" });
+    expect((await beto.wait("countdown", seen)).round).toBe(1);
+    expect(await inside(code, (r) => r.room.matchId)).not.toBe(first);
+  });
+});
+
+describe("espectadores", () => {
+  test("ven todo, no ocupan lugar y no pueden actuar", async () => {
+    const ana = await join(code, "Ana");
+    const eva = await join(code, "Eva", { watch: true });
+    expect(eva.last("welcome")).toMatchObject({ watching: true, you: { slot: -1 } });
+    expect(ana.last("players")!.players).toHaveLength(1);
+    eva.send({ t: "start" });
+    eva.send({ t: "chat", text: "hola" });
+    ana.send({ t: "start" });
+    const cd = await eva.wait("countdown");
+    await openGate(code);
+    ana.type(cd.text.slice(0, 4), ana.last("countdown")!.epoch);
+    await until(() => eva.last("tick")?.players[0]?.index === 4, "avance visto");
+    expect(ana.last("chat")).toBeUndefined();
+
+    const late = await join(code, "Leo", { watch: true });
+    expect(late.last("welcome")!.race!.text).toBe(cd.text);
+    eva.ws.close();
+    await until(() => eva.closed, "cierre");
+    expect(ana.last("players")!.players[0]!.connected).toBe(true);
+  });
+
+  test("no se mira una sala que no existe, ni ranked, ni el reto", async () => {
+    expect((await tryJoin(code, "Eva", { watch: true })).status).toBe(404);
+    await join(code, "Ana", { daily: true });
+    expect((await tryJoin(code, "Eva", { watch: true })).status).toBe(403);
+  });
+});
+
+describe("poderes", () => {
+  async function race(powers: boolean) {
+    const ana = await join(code, "Ana");
+    const beto = await join(code, "Beto");
+    ana.send({ t: "settings", settings: { powers } });
+    ana.send({ t: "start" });
+    const a = await ana.wait("countdown");
+    const b = await beto.wait("countdown");
+    await openGate(code);
+    const words = a.text.split(" ").slice(0, STREAK_FOR_POWER).join(" ") + " ";
+    ana.type(words, a.epoch);
+    await until(() => ana.last("tick")?.players[0]?.index === words.length, "racha");
+    return { ana, beto, a, b };
+  }
+
+  test("la racha da un poder; el lodo frena sin quitar avance y se gasta", async () => {
+    const { ana, beto, b } = await race(true);
+    expect(ana.last("tick")!.players[0]!.charge).toBe(true);
+    beto.type(b.text.slice(0, 3), b.epoch);
+    await until(() => ana.last("tick")?.players[1]?.index === 3, "avance de Beto");
+
+    ana.send({ t: "power", kind: "mud" });
+    const fix = await beto.wait("correction");
+    expect(fix.typing).toMatchObject({ index: 3, state: "tripped" });
+    expect(beto.last("power")).toMatchObject({ from: 0, to: 1, blocked: false });
+    ana.send({ t: "power", kind: "mud" });
+    await new Promise((r) => setTimeout(r, 120));
+    expect(ana.inbox.filter((m) => m.t === "power")).toHaveLength(1);
+
+    // Pasado el lodo sigue donde iba.
+    await inside(code, (r) => { r.room.roundStartAt! -= 5000; });
+    beto.newEpoch();
+    beto.type(b.text.slice(3, 4), fix.epoch, 63_000); // en cada época el primer tiempo es absoluto
+    beto.type(b.text.slice(4, 6), fix.epoch);
+    await until(() => ana.last("tick")?.players[1]?.index === 6, "Beto sigue");
+  });
+
+  test("el escudo detiene un lodo", async () => {
+    const { ana, beto } = await race(true);
+    await inside(code, (r) => { r.slots[1]!.run!.shield = true; });
+    ana.send({ t: "power", kind: "mud" });
+    expect((await beto.wait("power")).blocked).toBe(true);
+    expect(beto.last("correction")).toBeUndefined();
+    expect(await inside(code, (r) => r.slots[1]!.run!.shield)).toBe(false);
+  });
+
+  test("con los poderes apagados no hacen nada", async () => {
+    const { ana } = await race(false);
+    ana.send({ t: "power", kind: "mud" });
+    await new Promise((r) => setTimeout(r, 80));
+    expect(ana.last("power")).toBeUndefined();
+  });
+});
+
+describe("reto del día", () => {
+  test("la misma frase todo el día, sin repetir la de ayer", async () => {
+    const [a, b] = await Promise.all([dailyPhrase(env.DB, "2030-01-01"), dailyPhrase(env.DB, "2030-01-01")]);
+    expect(a).toEqual(b);
+    expect((await dailyPhrase(env.DB, "2030-01-02"))!.id).not.toBe(a!.id);
+    expect(mexicoDay(Date.parse("2026-12-23T05:59:00Z"))).toBe("2026-12-22");
+    expect(mexicoDay(Date.parse("2026-12-23T06:00:00Z"))).toBe("2026-12-23");
+  });
+
+  test("empieza solo, guarda el mejor intento y cuenta todos", async () => {
+    const id = await createUser("Ana");
+    const ana = await join(code, "Ana", { user: id, daily: true });
+    expect((await tryJoin(code, "Beto", { daily: true })).status).toBe(409);
+    ana.send({ t: "settings", settings: { totalRounds: 5 } });
+
+    const times: number[] = [];
+    for (const elapsed of [30_000, 15_000, 40_000]) {
+      const seen = ana.inbox.length;
+      if (times.length > 0) ana.send({ t: "rematch" });
+      const cd = await ana.wait("countdown", times.length > 0 ? seen : 0);
+      await openGate(code, elapsed);
+      ana.newEpoch();
+      ana.type(cd.text, cd.epoch);
+      const end = await ana.wait("roundEnd", seen);
+      expect(end.hasNextRound).toBe(false);
+      times.push(end.results[0]!.finishMs!);
+      await inside(code, (r) => r.persistence.drain());
+    }
+    expect(await one("SELECT finish_ms, attempts FROM daily_results WHERE user_id = ?", id))
+      .toEqual({ finish_ms: times[1], attempts: 3 });
+    const board = await (await worker.fetch(`${ORIGIN}/api/daily`)).json();
+    expect(board).toMatchObject({ day: mexicoDay(), rows: [{ username: "Ana", attempts: 3 }], mine: null });
+    expect(JSON.stringify(board)).not.toContain(ana.last("countdown")!.text);
+  });
+});
+
+test("el establo solo deja ponerse lo ganado, y se ve en la sala", async () => {
+  const post = (path: string, body: unknown, cookie = "") => worker.fetch(`${ORIGIN}${path}`, {
+    method: "POST", headers: { origin: ORIGIN, cookie }, body: JSON.stringify(body),
+  });
+  const res = await post("/api/auth/register", { username: "Establera", password: "clave-de-prueba-larga" });
+  const cookie = res.headers.get("set-cookie")!.split(";")[0]!;
+  const { user } = await res.json() as { user: { id: string } };
+  expect((await post("/api/stable", { mount: "tortuga" })).status).toBe(401);
+  expect((await post("/api/stable", { mount: "tortuga" }, cookie)).status).toBe(403);
+  expect((await post("/api/stable", { mount: "dragón" }, cookie)).status).toBe(400);
+  await env.DB.prepare("INSERT INTO user_stats (user_id, races, updated_at) VALUES (?, 6, 0)").bind(user.id).run();
+  expect((await post("/api/stable", { mount: "tortuga" }, cookie)).status).toBe(200);
+  expect((await post("/api/stable", { hat: "gorra" }, cookie)).status).toBe(200);
+
+  const ws = (await worker.fetch(`${ORIGIN}/ws/room?room=${code}&create=1`, {
+    headers: { upgrade: "websocket", origin: ORIGIN, cookie },
+  })).webSocket!;
+  const first = new Promise<string>((ok) => ws.addEventListener("message", (e) => ok(String(e.data)), { once: true }));
+  ws.accept();
+  expect(JSON.parse(await first).players[0]).toMatchObject({ mount: "tortuga", hat: "gorra" });
+  ws.close();
+});
+
+test("una sala guardada por la versión anterior sigue abriendo", async () => {
+  await join(code, "Ana");
+  await inside(code, async (r, state) => {
+    const { daily: _d, ...room } = r.room;
+    const slots = r.slots.map(({ bot: _b, plan: _p, mount: _m, hat: _h, ...s }) => s);
+    await state.storage.put("state", { room, slots });
+  });
+  const { evictDurableObject } = await import("cloudflare:test");
+  const { roomStub } = await import("./helpers");
+  await evictDurableObject(roomStub(code));
+  const again = await join(code, "Ana");
+  expect(again.last("welcome")).toMatchObject({ daily: false, players: [{ nickname: "Ana", isBot: false, mount: "caballo", isOwner: true }] });
+});
