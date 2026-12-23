@@ -34,14 +34,17 @@ export class RoomTimers {
     await this.commit();
   }
 
-  /** Saca los vencidos, en orden, y deja armado el siguiente. */
-  async takeDue(now: number): Promise<TimerKind[]> {
-    const ready = (Object.entries(this.due) as [TimerKind, number][])
+  /**
+   * Saca el vencido más antiguo. De uno en uno a propósito: procesar uno puede
+   * cancelar los demás, y una lista sacada de golpe cerraría la ronda siguiente
+   * con el tope de la anterior.
+   */
+  async takeNext(now: number): Promise<TimerKind | undefined> {
+    const [next] = (Object.entries(this.due) as [TimerKind, number][])
       .filter(([, at]) => at <= now)
-      .sort((a, b) => a[1] - b[1])
-      .map(([kind]) => kind);
-    await this.clear(...ready);
-    return ready;
+      .sort((a, b) => a[1] - b[1]);
+    if (next) await this.clear(next[0]);
+    return next?.[0];
   }
 
   /** Olvida todo en memoria, tras borrar el almacenamiento. */

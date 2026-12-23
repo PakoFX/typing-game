@@ -244,3 +244,10 @@ export function decodeKeyEvents(ev: number[], baseMs: number): { at: number; cod
   }
   return out;
 }
+
+/** Respuesta de /api/ranked/queue y /api/ranked/status. */
+export interface QueueStatus {
+  status: "queued" | "matched" | "idle";
+  roomCode: string | null;
+  waiting: number;
+}

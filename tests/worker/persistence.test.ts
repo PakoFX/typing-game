@@ -2,7 +2,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { expect, test, vi } from "vitest";
 import { ulid } from "../../src/shared/ids";
 import { DEFAULT_SETTINGS } from "../../src/shared/protocol";
-import { matchEndBatch, matchInsert, roundCloseBatch, roundInsert } from "../../src/worker/do/persist";
+import { ghostBatch, matchEndBatch, matchInsert, roundCloseBatch, roundInsert } from "../../src/worker/do/persist";
 import { RoomPersistence, type PersistJob } from "../../src/worker/do/room/RoomPersistence";
 import { RoomTimers } from "../../src/worker/do/room/RoomTimers";
 import { createUser, env, one, roomStub } from "./helpers";
@@ -58,6 +58,8 @@ test("si D1 falla, se reintenta en orden y sobrevive a un reinicio", async () =>
     const down = { batch: () => Promise.reject(new Error("caída")) } as unknown as D1Database;
     const first = new RoomPersistence(state.storage, down, timers);
     await first.enqueue(f.start, f.round, f.match);
+    // Aunque se reinicie sin haber intentado nada, la alarma lo retoma.
+    expect(await state.storage.getAlarm()).not.toBeNull();
     await first.drain();
     expect(first.pending).toBe(true);
     expect(await state.storage.getAlarm()).not.toBeNull();
@@ -68,6 +70,31 @@ test("si D1 falla, se reintenta en orden y sobrevive a un reinicio", async () =>
     expect(second.pending).toBe(false);
   });
   expect(await one("SELECT races, matches FROM user_stats WHERE user_id = ?", f.b)).toEqual({ races: 1, matches: 1 });
+});
+
+test("si la temporada cierra justo al escribir, el Elo no se mueve", async () => {
+  const f = await fixture();
+  await env.DB.prepare("INSERT OR IGNORE INTO seasons VALUES ('CERRANDO', 'C', 0, 1, 'rolling_over', NULL)").run();
+  if (f.match.kind !== "matchEnd" || f.start.kind !== "roundStart") throw 0;
+  f.match.match.seasonId = "CERRANDO";
+  await env.DB.batch([matchInsert(env.DB, { ...f.start.match!, seasonId: "CERRANDO" })]);
+  await env.DB.batch(matchEndBatch(env.DB, f.match.match, new Map())); // leyó «activa» antes del cierre
+  expect(await one("SELECT * FROM elo_ratings WHERE user_id = ?", f.a)).toBeNull();
+  expect(await one("SELECT elo_delta FROM match_results WHERE user_id = ?", f.a)).toEqual({ elo_delta: null });
+});
+
+test("un récord del modo solo no desplaza al público", async () => {
+  const { a } = await fixture();
+  const phrase = await one<{ id: string }>("SELECT id FROM phrases LIMIT 1");
+  const ghost = (wpm: number) => ({
+    id: ulid(), userId: a, phraseId: phrase!.id, lang: "es", difficulty: "normal", wpm, accuracy: 1, errors: 0,
+    run: { charTimes: [100], errors: [], durationMs: 100 },
+  });
+  await env.DB.batch(ghostBatch(env.DB, ghost(120), 0));
+  await env.DB.prepare("INSERT INTO ghosts SELECT 'solo' || id, user_id, phrase_id, lang, difficulty, 150, 1, 0, 100, 1, data, byte_len, 1, 'private', 0 FROM ghosts WHERE user_id = ?").bind(a).run();
+  await env.DB.batch(ghostBatch(env.DB, ghost(130), 0));
+  const { results } = await env.DB.prepare("SELECT wpm FROM ghosts WHERE user_id = ? AND is_pb = 1 ORDER BY wpm").bind(a).all();
+  expect(results).toEqual([{ wpm: 130 }, { wpm: 150 }]);
 });
 
 test("una partida que acaba con la temporada cerrada no mueve Elo", async () => {

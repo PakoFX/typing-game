@@ -1,23 +1,25 @@
 import { DurableObject } from "cloudflare:workers";
 import { roomCode } from "../../shared/ids";
+import type { QueueStatus } from "../../shared/protocol";
 import type { Env } from "../index";
+import { ensureSeason } from "../jobs/seasons";
 import { ABSENT_MS, pickGroup, type Waiting } from "./matchmaking";
 
 const TICK_MS = 3_000;
 /** Una partida de 3 rondas no dura más; pasado esto la asignación caduca sola. */
 const MATCH_TTL_MS = 30 * 60_000;
+/** Si nadie abre la sala, no se deja a sus jugadores atrapados en ella. */
+const UNOPENED_TTL_MS = 60_000;
+
+const isAlive = (m: Match, now: number) => now - m.at <= (m.opened ? MATCH_TTL_MS : UNOPENED_TTL_MS);
 
 interface Match {
   code: string;
   seasonId: string;
   roster: string[];
   at: number;
-}
-
-export interface QueueStatus {
-  status: "queued" | "matched" | "idle";
-  roomCode: string | null;
-  waiting: number;
+  /** Alguien llegó a entrar en la sala. */
+  opened: boolean;
 }
 
 /**
@@ -43,7 +45,9 @@ export class Matchmaker extends DurableObject<Env> {
   /** Entra en la cola, o devuelve la partida que ya tenga en curso. */
   async join(userId: string, rating: number, seasonId: string): Promise<QueueStatus> {
     const now = Date.now();
-    if (!this.matchOf(userId, now) && !this.queue.some((w) => w.userId === userId)) {
+    const queued = this.queue.find((w) => w.userId === userId);
+    if (queued) Object.assign(queued, { rating, seenAt: now });
+    else if (!this.matchOf(userId, now)) {
       this.queue.push({ userId, rating, since: now, seenAt: now });
     }
     this.tryMatch(now, seasonId);
@@ -71,7 +75,10 @@ export class Matchmaker extends DurableObject<Env> {
   /** ¿Puede este usuario entrar a esta sala de ranked? */
   async authorize(userId: string, code: string): Promise<{ seasonId: string; roster: string[] } | null> {
     const match = this.matchOf(userId, Date.now());
-    return match?.code === code ? { seasonId: match.seasonId, roster: match.roster } : null;
+    if (match?.code !== code) return null;
+    match.opened = true;
+    await this.save();
+    return { seasonId: match.seasonId, roster: match.roster };
   }
 
   /** La sala terminó o se cerró. */
@@ -81,25 +88,25 @@ export class Matchmaker extends DurableObject<Env> {
   }
 
   override async alarm() {
+    // La activa ahora, no la de cuando entraron: puede haber cambiado en la espera.
+    const seasonId = await ensureSeason(this.env);
     const now = Date.now();
     this.queue = this.queue.filter((w) => now - w.seenAt <= ABSENT_MS);
-    this.matches = this.matches.filter((m) => now - m.at <= MATCH_TTL_MS);
-    const seasonId = await this.ctx.storage.get<string>("season");
-    if (seasonId) this.tryMatch(now, seasonId);
+    this.matches = this.matches.filter((m) => isAlive(m, now));
+    this.tryMatch(now, seasonId);
     await this.save();
   }
 
   private matchOf(userId: string, now: number): Match | undefined {
-    return this.matches.find((m) => m.roster.includes(userId) && now - m.at <= MATCH_TTL_MS);
+    return this.matches.find((m) => m.roster.includes(userId) && isAlive(m, now));
   }
 
   private tryMatch(now: number, seasonId: string) {
-    void this.ctx.storage.put("season", seasonId);
     const group = pickGroup(this.queue, now);
     if (!group) return;
     const roster = group.map((w) => w.userId);
     this.queue = this.queue.filter((w) => !roster.includes(w.userId));
-    this.matches.push({ code: roomCode(), seasonId, roster, at: now });
+    this.matches.push({ code: roomCode(), seasonId, roster, at: now, opened: false });
   }
 
   private view(userId: string, now: number): QueueStatus {

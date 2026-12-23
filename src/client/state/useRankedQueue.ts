@@ -1,10 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { QueueStatus } from "../../shared/protocol";
 import { fetcher, post } from "../lib/api";
-
-interface Match {
-  roomCode?: string;
-  waiting?: number;
-}
 
 export function useRankedQueue(onMatched: (room: string) => void) {
   const active = useRef<AbortController | null>(null);
@@ -49,15 +45,9 @@ export function useRankedQueue(onMatched: (room: string) => void) {
 
     async function poll(first: boolean) {
       try {
-        let response: Match;
-        if (first) {
-          response = await post<Match>("/api/ranked/queue", {}, signal);
-        } else {
-          const status = await fetcher<{ matched: string | null; waiting: number }>(
-            "/api/ranked/status", signal,
-          );
-          response = { roomCode: status.matched ?? undefined, waiting: status.waiting };
-        }
+        const response = first
+          ? await post<QueueStatus>("/api/ranked/queue", {}, signal)
+          : await fetcher<QueueStatus>("/api/ranked/status", signal);
         if (signal.aborted) return;
         if (response.roomCode) {
           active.current = null;
@@ -65,8 +55,10 @@ export function useRankedQueue(onMatched: (room: string) => void) {
           return;
         }
         setError(undefined);
-        setWaiting(response.waiting ?? 1);
-        timer.current = setTimeout(() => void poll(false), 2000);
+        setWaiting(response.waiting || 1);
+        // «idle»: la cola nos soltó mientras la pestaña estuvo dormida. Se vuelve a entrar.
+        const rejoin = response.status === "idle";
+        timer.current = setTimeout(() => void poll(rejoin), rejoin ? 0 : 2000);
       } catch (err) {
         if (signal.aborted) return;
         setError(err as Error);

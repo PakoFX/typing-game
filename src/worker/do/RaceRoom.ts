@@ -134,7 +134,12 @@ export class RaceRoom extends DurableObject<Env> {
     return here === this.room.ranked?.roster.length;
   }
 
-  override async webSocketClose(ws: WebSocket) {
+  override async webSocketClose(ws: WebSocket, code = 1000) {
+    // Hay que contestar el cierre: si no, el navegador se queda en CLOSING y
+    // tarda en darse cuenta de que debe reconectarse.
+    // Se devuelve su mismo código cuando es de aplicación; los reservados no se
+    // pueden enviar.
+    this.sockets.close(ws, code >= 3000 ? code : 1000, "");
     const slot = this.sockets.ownerOf(ws, this.slots);
     if (!slot || !slot.connected) return;
     slot.connected = false;
@@ -186,7 +191,7 @@ export class RaceRoom extends DurableObject<Env> {
     slot: Slot,
     msg: Extract<ClientMessage, { t: "setName" | "setColor" | "ready" | "settings" }>,
   ) {
-    if (this.room.phase !== "lobby") return;
+    if (this.room.phase !== "lobby" || this.starting) return;
 
     if (msg.t === "settings") {
       if (!slot.isOwner || this.room.ranked) return;
@@ -341,7 +346,7 @@ export class RaceRoom extends DurableObject<Env> {
     for (const slot of this.slots) this.sockets.sendTo(slot, countdownView(room, slot));
 
     // Fuera del camino caliente: la cuenta atrás no espera a D1.
-    this.ctx.waitUntil(this.persistence.drain());
+    this.ctx.waitUntil(this.flush());
     this.ctx.waitUntil(countPhraseUse(this.env.DB, phrase.id).catch(() => {}));
   }
 
@@ -403,8 +408,7 @@ export class RaceRoom extends DurableObject<Env> {
     await this.save();
 
     this.sockets.broadcast({ t: "roundEnd", ...end });
-    this.ctx.waitUntil(this.persistence.drain());
-    if (!end.hasNextRound) this.releaseRanked();
+    this.ctx.waitUntil(this.flush());
   }
 
   /** Copia de todo lo que D1 necesita, antes de que otra ronda lo pise. */
@@ -454,7 +458,15 @@ export class RaceRoom extends DurableObject<Env> {
     return jobs;
   }
 
-  /** La partida terminó: sus jugadores pueden volver a la cola. */
+  /**
+   * Escribe lo pendiente. Los jugadores de ranked solo vuelven a la cola cuando
+   * su Elo ya está guardado: si no, la partida siguiente partiría del anterior.
+   */
+  private async flush() {
+    await this.persistence.drain();
+    if (this.room.phase === "ended" && !this.persistence.pending) this.releaseRanked();
+  }
+
   private releaseRanked() {
     if (!this.room.ranked) return;
     const mm = this.env.MATCHMAKER.get(this.env.MATCHMAKER.idFromName("ranked:v1"));
@@ -466,7 +478,8 @@ export class RaceRoom extends DurableObject<Env> {
   // ------------------------------------------------------------- alarmas
 
   override async alarm() {
-    for (const kind of await this.timers.takeDue(Date.now())) await this.onTimer(kind);
+    let kind: TimerKind | undefined;
+    while ((kind = await this.timers.takeNext(Date.now()))) await this.onTimer(kind);
   }
 
   private async onTimer(kind: TimerKind) {
@@ -483,7 +496,7 @@ export class RaceRoom extends DurableObject<Env> {
       case "autoStart":
         return this.autoStart();
       case "persist":
-        return this.persistence.drain();
+        return this.flush();
       case "idle":
         return this.closeIfIdle();
     }

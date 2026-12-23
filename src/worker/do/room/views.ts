@@ -37,6 +37,8 @@ function roundView(room: RoomState): RoundView {
 
 export function welcomeView(room: RoomState, slots: readonly Slot[], me: Slot): ServerMessage {
   const racing = room.phase === "countdown" || room.phase === "running";
+  // Quien volvió tarde ya está fuera de la ronda: que no le parezca que sigue.
+  const typing = me.run && { ...me.run.typing, done: me.run.typing.done || me.run.status !== null };
   return {
     t: "welcome",
     version: PROTOCOL_VERSION,
@@ -48,7 +50,7 @@ export function welcomeView(room: RoomState, slots: readonly Slot[], me: Slot): 
     round: room.round,
     serverTime: Date.now(),
     ranked: room.ranked !== null,
-    race: racing && me.run ? { ...roundView(room), epoch: me.epoch, typing: me.run.typing } : null,
+    race: racing && typing ? { ...roundView(room), epoch: me.epoch, typing } : null,
     lastRound: room.phase === "intermission" || room.phase === "ended" ? room.lastRound : null,
   };
 }

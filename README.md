@@ -125,7 +125,8 @@ typing-game/
 │   │   ├── engine/         # InputRouter, RaceSocket, TypingEngine, audio, feel, music
 │   │   ├── lib/            # Cliente HTTP (api.ts) y enlaces (links.ts)
 │   │   ├── screens/        # Home, Lobby, Race, Results, Solo, Ranked, Boards
-│   │   └── state/          # Hooks reactivos (useRoom)
+│   │   ├── state/          # Conexión, estado de la sala y hooks de carrera
+│   │   └── styles/         # Estilos por pantalla (se unen al compilar)
 │   ├── shared/             # Lógica pura compartida (Isomórfica)
 │   │   ├── auth-validate.ts # Validación de usuarios y contraseñas
 │   │   ├── constants.ts    # Constantes compartidas del juego

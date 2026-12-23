@@ -25,11 +25,15 @@ function newToken(): string {
     .replace(/=+$/, "");
 }
 
-/** Prepara una sesión sin escribirla, para poder meterla en un batch con otros cambios. */
+/**
+ * Prepara una sesión sin escribirla, para poder meterla en un batch con otros
+ * cambios. Solo se inserta si la contraseña sigue siendo la que se comprobó.
+ */
 export async function prepareSession(
   env: Env,
   request: Request,
   userId: string,
+  passwordHash: Uint8Array,
 ): Promise<{ insert: D1PreparedStatement; cookie: string }> {
   const token = newToken();
   const now = Date.now();
@@ -37,7 +41,7 @@ export async function prepareSession(
 
   const insert = env.DB.prepare(
     `INSERT INTO sessions (id, user_id, created_at, expires_at, last_used_at, ua_hash, ip_cc)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+     SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ? AND password_hash = ?)`,
   )
     .bind(
       await sha256Hex(token),
@@ -47,15 +51,23 @@ export async function prepareSession(
       now,
       (await sha256Hex(ua)).slice(0, 16),
       (request as { cf?: { country?: string } }).cf?.country ?? null,
+      userId,
+      passwordHash,
     );
 
   return { insert, cookie: sessionCookie(request, token) };
 }
 
-export async function createSession(env: Env, request: Request, userId: string): Promise<string> {
-  const { insert, cookie } = await prepareSession(env, request, userId);
-  await insert.run();
-  return cookie;
+/** Null si la contraseña cambió mientras se comprobaba. */
+export async function createSession(
+  env: Env,
+  request: Request,
+  userId: string,
+  passwordHash: Uint8Array,
+): Promise<string | null> {
+  const { insert, cookie } = await prepareSession(env, request, userId, passwordHash);
+  const { meta } = await insert.run();
+  return meta.changes > 0 ? cookie : null;
 }
 
 function sessionCookie(request: Request, token: string): string {

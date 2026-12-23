@@ -170,7 +170,8 @@ export interface GhostCandidate {
 }
 
 /**
- * Un fantasma por jugador y frase: el récord personal.
+ * Un fantasma público por jugador y frase. El del modo solo va aparte y es
+ * privado: nadie lo midió, así que no puede desplazar a uno que sí.
  *
  * Se guarda solo si supera al que ya había. `ux_ghost_pb` garantiza que no
  * puedan coexistir dos, así que primero se baja el viejo y luego se inserta.
@@ -183,7 +184,7 @@ export function ghostBatch(db: D1Database, g: GhostCandidate, now: number): D1Pr
     // Solo desmarca si el nuevo es mejor; si no, el INSERT de abajo no inserta.
     db.prepare(
       `UPDATE ghosts SET is_pb = 0
-        WHERE user_id = ? AND phrase_id = ? AND is_pb = 1 AND wpm < ?`,
+        WHERE user_id = ? AND phrase_id = ? AND visibility = 'public' AND is_pb = 1 AND wpm < ?`,
     ).bind(g.userId, g.phraseId, g.wpm),
 
     db.prepare(
@@ -191,7 +192,8 @@ export function ghostBatch(db: D1Database, g: GhostCandidate, now: number): D1Pr
                            duration_ms, data, byte_len, is_pb, created_at)
        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1, ?12
         WHERE NOT EXISTS (
-          SELECT 1 FROM ghosts WHERE user_id = ?2 AND phrase_id = ?3 AND is_pb = 1
+          SELECT 1 FROM ghosts
+           WHERE user_id = ?2 AND phrase_id = ?3 AND visibility = 'public' AND is_pb = 1
         )`,
     ).bind(
       g.id, g.userId, g.phraseId, g.lang, g.difficulty, g.wpm, g.accuracy,
@@ -225,6 +227,9 @@ export function matchEndBatch(
   ratings: Map<string, Rating> | null,
 ): D1PreparedStatement[] {
   const OPEN = "EXISTS (SELECT 1 FROM matches WHERE id = ?1 AND ended_at IS NULL)";
+  // Se comprueba al escribir, no al leer: el cron puede cerrar la temporada en medio.
+  const seasonOpen = (param: string) =>
+    `EXISTS (SELECT 1 FROM seasons WHERE id = ${param} AND state = 'active')`;
   const bySlot = new Map(m.players.map((p) => [p.slot, p]));
   const elo = ratings ? eloResults(m, ratings) : new Map<number, EloResult>();
   const stmts: D1PreparedStatement[] = [];
@@ -240,12 +245,12 @@ export function matchEndBatch(
       stmts.push(
         db.prepare(
           `INSERT INTO elo_history (id, season_id, user_id, match_id, before, after, delta, k_factor, created_at)
-           SELECT ?2, ?3, ?4, ?1, ?5, ?6, ?7, ?8, ?9 WHERE ${OPEN}`,
+           SELECT ?2, ?3, ?4, ?1, ?5, ?6, ?7, ?8, ?9 WHERE ${OPEN} AND ${seasonOpen("?3")}`,
         ).bind(m.matchId, ulid(m.now), m.seasonId, e.userId, e.rating, e.after, e.delta, e.k, m.now),
         db.prepare(
           `INSERT INTO elo_ratings (season_id, user_id, rating, peak_rating, matches_played,
                                     wins, podiums, placements_left, updated_at)
-           SELECT ?2, ?3, ?4, ?4, 1, ?5, ?6, ?7, ?8 WHERE ${OPEN}
+           SELECT ?2, ?3, ?4, ?4, 1, ?5, ?6, ?7, ?8 WHERE ${OPEN} AND ${seasonOpen("?2")}
            ON CONFLICT(season_id, user_id) DO UPDATE SET
              -- Forma aditiva, no absoluta: dos partidas concurrentes componen
              -- en vez de pisarse.
@@ -291,6 +296,14 @@ export function matchEndBatch(
     }
   }
 
+  if (elo.size > 0) {
+    stmts.push(
+      db.prepare(
+        `UPDATE match_results SET elo_before = NULL, elo_after = NULL, elo_delta = NULL
+          WHERE match_id = ?1 AND ${OPEN} AND NOT ${seasonOpen("?2")}`,
+      ).bind(m.matchId, m.seasonId),
+    );
+  }
   stmts.push(
     db.prepare("UPDATE matches SET ended_at = ? WHERE id = ? AND ended_at IS NULL").bind(m.now, m.matchId),
   );

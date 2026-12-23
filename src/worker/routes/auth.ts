@@ -79,7 +79,7 @@ export async function register(request: Request, env: Env) {
   track(env, "user_register");
   if (referredBy) track(env, "referral_signup");
 
-  const cookie = await createSession(env, request, id);
+  const cookie = (await createSession(env, request, id, hash))!; // recién creada: el hash es este
   return json({ user: { id, username: display, role: "user" } }, { headers: { "set-cookie": cookie } });
 }
 
@@ -125,8 +125,9 @@ export async function login(request: Request, env: Env) {
     return fail(401, "Usuario o contraseña incorrectos.");
   }
 
+  let hash = new Uint8Array(row.password_hash);
   const ok = await verifyPassword(password, {
-    hash: new Uint8Array(row.password_hash),
+    hash,
     salt: new Uint8Array(row.password_salt),
     iterations: row.kdf_iterations,
   });
@@ -147,11 +148,13 @@ export async function login(request: Request, env: Env) {
   // solo, en el siguiente login de cada usuario.
   if (row.kdf_iterations < PBKDF2_ITERATIONS) {
     const fresh = await hashPassword(password);
+    // Condicionado al hash anterior: si no, revertiría un cambio de contraseña simultáneo.
     await env.DB.prepare(
-      "UPDATE users SET password_hash = ?, password_salt = ?, kdf_iterations = ? WHERE id = ?",
+      "UPDATE users SET password_hash = ?, password_salt = ?, kdf_iterations = ? WHERE id = ? AND password_hash = ?",
     )
-      .bind(fresh.hash, fresh.salt, fresh.iterations, row.id)
+      .bind(fresh.hash, fresh.salt, fresh.iterations, row.id, hash)
       .run();
+    hash = new Uint8Array(fresh.hash);
   }
 
   await env.DB.prepare("UPDATE users SET last_seen_at = ? WHERE id = ?")
@@ -160,7 +163,8 @@ export async function login(request: Request, env: Env) {
 
   track(env, "user_login");
 
-  const cookie = await createSession(env, request, row.id);
+  const cookie = await createSession(env, request, row.id, hash);
+  if (!cookie) return fail(401, "Usuario o contraseña incorrectos.");
   return json({ user: publicUser(row) }, { headers: { "set-cookie": cookie } });
 }
 
@@ -220,7 +224,7 @@ export async function changePassword(request: Request, env: Env, user: SessionUs
   }
 
   const fresh = await hashPassword(body.next as string);
-  const session = await prepareSession(env, request, user.id);
+  const session = await prepareSession(env, request, user.id, fresh.hash);
 
   // Cambiar la contraseña invalida toda sesión previa, incluida esta. Va en un
   // solo batch: a medias dejaría vivas las sesiones que se querían cerrar.

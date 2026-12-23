@@ -2,7 +2,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, test } from "vitest";
 import { seasonCarryOver } from "../../src/shared/elo";
 import { pickGroup, type Waiting } from "../../src/worker/do/matchmaking";
-import { ensureSeason, rolloverSeasons } from "../../src/worker/jobs/seasons";
+import { ensureSeason, inheritRatings, rolloverSeasons } from "../../src/worker/jobs/seasons";
 import { env, one } from "./helpers";
 
 const w = (userId: string, rating: number, since = 0): Waiting => ({ userId, rating, since, seenAt: since });
@@ -39,6 +39,15 @@ describe("matchmaker", () => {
 
     await m.release(code);
     expect((await m.status("u1")).status).toBe("idle");
+    expect((await m.join("u1", 1200, "S")).status).toBe("queued");
+  });
+
+  test("una partida que nadie abre no atrapa a sus jugadores", async () => {
+    const m = mm("c");
+    for (const u of ["u1", "u2", "u3"]) await m.join(u, 1200, "S");
+    await runInDurableObject(m, (instance) => {
+      (instance as unknown as { matches: { at: number }[] }).matches[0]!.at -= 61_000;
+    });
     expect((await m.join("u1", 1200, "S")).status).toBe("queued");
   });
 
@@ -92,6 +101,21 @@ describe("temporadas", () => {
          JOIN elo_ratings b ON b.user_id = a.user_id AND b.season_id <> 'S1' WHERE a.season_id = 'S1'`,
     ).all<{ before: number; after: number }>();
     expect(results.filter((r) => r.after !== seasonCarryOver(r.before))).toEqual([]);
+  });
+
+  test("dos cron a la vez no dejan a nadie fuera", async () => {
+    await seed(501);
+    for (let i = 0; i < 3; i++) await Promise.all([rolloverSeasons(env, 2000), rolloverSeasons(env, 2000)]);
+    expect(await one("SELECT COUNT(*) c FROM season_final_standings")).toEqual({ c: 501 });
+    expect(await one("SELECT COUNT(*) c FROM elo_ratings WHERE season_id <> 'S1'")).toEqual({ c: 501 });
+  });
+
+  test("quien juega antes de su página conserva el Elo heredado", async () => {
+    await seed(501);
+    await rolloverSeasons(env, 2000); // u1, el último, queda para la segunda tanda
+    await inheritRatings(env.DB, ["u1"]);
+    expect(await one("SELECT rating, placements_left FROM elo_ratings WHERE user_id = 'u1' AND season_id <> 'S1'"))
+      .toEqual({ rating: seasonCarryOver(705), placements_left: 5 });
   });
 
   test("peticiones simultáneas no crean dos temporadas", async () => {

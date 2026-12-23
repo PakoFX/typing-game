@@ -25,6 +25,11 @@
   .row .btn { width: 100%; }
 }
 
+/* Sin teclado físico no hay Tab ni Esc: al chat se entra tocándolo. */
+@media (hover: none) and (pointer: coarse) {
+  .typing-hint { display: none; }
+}
+
 /* Los efectos son sabor, no información: quien pide menos movimiento no los ve. */
 @media (prefers-reduced-motion: reduce) {
   .flash { display: none; }

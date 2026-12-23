@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { encodeGhost } from "../../src/shared/ghost";
+import { createSession } from "../../src/worker/lib/session";
 import { recordFailure } from "../../src/worker/lib/throttle";
 import { env, one, ORIGIN, worker } from "./helpers";
 
@@ -49,6 +50,12 @@ describe("cuentas", () => {
       .toEqual({ fails: 6, locked: 1 });
     expect(await one("SELECT fails, locked_until FROM auth_throttle WHERE key = 'ip:x'"))
       .toEqual({ fails: 6, locked_until: null });
+  });
+
+  test("no se abre sesión con una contraseña que acaba de cambiar", async () => {
+    const { id } = await register("Tardio");
+    const request = new Request(ORIGIN);
+    expect(await createSession(env, request, id, new Uint8Array([1, 2, 3]))).toBeNull();
   });
 
   test("cambiar la contraseña cierra las demás sesiones y deja viva la nueva", async () => {

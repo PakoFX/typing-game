@@ -93,6 +93,9 @@ export interface Internals {
   slots: Slot[];
   save(): Promise<void>;
   onTimer(kind: string): Promise<void>;
+  alarm(): Promise<void>;
+  startNextRound(): Promise<void>;
+  timers: { set(kind: string, at: number): Promise<void> };
   persistence: { drain(): Promise<void>; pending: boolean };
 }
 

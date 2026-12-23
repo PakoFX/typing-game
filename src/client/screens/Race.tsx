@@ -45,7 +45,7 @@ export function Race({ room, round, official, onAbandon }: Props) {
         <div className="race-tools">
           <div className="live-wpm">
             {liveWpm}
-            <small>ppm</small>
+            <small>wpm</small>
           </div>
           {remaining !== null && running && (
             <div className="live-wpm">

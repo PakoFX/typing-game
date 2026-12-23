@@ -1,6 +1,6 @@
 import { START_RATING } from "../../shared/elo";
 import type { Env } from "../index";
-import { ensureSeason } from "../jobs/seasons";
+import { ensureSeason, inheritRatings } from "../jobs/seasons";
 import { fail, json } from "../lib/http";
 import { track } from "../lib/metrics";
 import type { SessionUser } from "../lib/session";
@@ -14,6 +14,7 @@ const NEEDS_ACCOUNT = "El ranked necesita una cuenta.";
 export async function rankedQueue(env: Env, user: SessionUser | null) {
   if (!user) return fail(401, NEEDS_ACCOUNT);
   const season = await ensureSeason(env);
+  await inheritRatings(env.DB, [user.id]);
   const row = await env.DB.prepare(
     "SELECT rating FROM elo_ratings WHERE season_id = ? AND user_id = ?",
   ).bind(season, user.id).first<{ rating: number }>();

@@ -22,7 +22,8 @@ export async function personalBest(request: Request, env: Env, user: SessionUser
 
   const row = await env.DB.prepare(
     `SELECT id, wpm, accuracy, errors, duration_ms, data
-       FROM ghosts WHERE user_id = ? AND phrase_id = ? AND is_pb = 1`,
+       FROM ghosts WHERE user_id = ? AND phrase_id = ? AND is_pb = 1
+      ORDER BY wpm DESC LIMIT 1`,
   ).bind(user.id, phraseId).first<{
     id: string; wpm: number; accuracy: number; errors: number;
     duration_ms: number; data: ArrayBuffer;
@@ -134,14 +135,17 @@ export async function soloResult(request: Request, env: Env, user: SessionUser |
   if (ghost) {
     const res = await env.DB.batch([
       env.DB.prepare(
-        "UPDATE ghosts SET is_pb = 0 WHERE user_id = ? AND phrase_id = ? AND is_pb = 1 AND wpm < ?",
+        `UPDATE ghosts SET is_pb = 0
+          WHERE user_id = ? AND phrase_id = ? AND visibility = 'private' AND is_pb = 1 AND wpm < ?`,
       ).bind(user.id, phraseId, wpm),
       // Privado: `phraseRecords` solo enseña tiempos que midió el servidor.
       env.DB.prepare(
         `INSERT INTO ghosts (id, user_id, phrase_id, lang, difficulty, wpm, accuracy, errors,
                              duration_ms, data, byte_len, is_pb, visibility, created_at)
          SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1, 'private', ?12
-          WHERE NOT EXISTS (SELECT 1 FROM ghosts WHERE user_id = ?2 AND phrase_id = ?3 AND is_pb = 1)`,
+          WHERE NOT EXISTS (
+            SELECT 1 FROM ghosts
+             WHERE user_id = ?2 AND phrase_id = ?3 AND visibility = 'private' AND is_pb = 1)`,
       ).bind(
         ulid(now), user.id, phraseId, phrase.lang, phrase.difficulty,
         wpm, accuracy, errors, durationMs, ghost, ghost.byteLength, now,

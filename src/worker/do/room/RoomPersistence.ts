@@ -2,6 +2,7 @@ import {
   ghostBatch, matchEndBatch, matchInsert, roundCloseBatch, roundInsert,
   type GhostCandidate, type MatchEnd, type MatchStart, type Rating, type RoundPersist, type RoundStart,
 } from "../persist";
+import { inheritRatings } from "../../jobs/seasons";
 import type { RoomTimers } from "./RoomTimers";
 
 /**
@@ -14,6 +15,7 @@ export type PersistJob =
   | { kind: "matchEnd"; match: MatchEnd };
 
 const KEY = "outbox";
+const SAFETY_MS = 30_000;
 const MAX_ATTEMPTS = 8;
 const BASE_RETRY_MS = 2_000;
 const MAX_RETRY_MS = 5 * 60_000;
@@ -47,6 +49,9 @@ export class RoomPersistence {
 
   async enqueue(...jobs: PersistJob[]) {
     this.jobs.push(...jobs);
+    // Red de seguridad: si el objeto se reinicia antes de escribir, la alarma
+    // retoma el trabajo. `run` la quita al terminar.
+    await this.timers.set("persist", Date.now() + SAFETY_MS);
     await this.save();
   }
 
@@ -78,6 +83,7 @@ export class RoomPersistence {
       this.attempts = 0;
       await this.save();
     }
+    await this.timers.clear("persist");
   }
 
   private async write(job: PersistJob) {
@@ -111,6 +117,7 @@ export class RoomPersistence {
 
     const ids = match.players.map((p) => p.userId).filter((x): x is string => x !== null);
     if (ids.length < 2) return null;
+    await inheritRatings(this.db, ids, match.now);
     const { results } = await this.db.prepare(
       `SELECT user_id, rating, placements_left FROM elo_ratings
         WHERE season_id = ? AND user_id IN (${ids.map(() => "?").join(",")})`,

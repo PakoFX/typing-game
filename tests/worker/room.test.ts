@@ -97,6 +97,13 @@ describe("conexión", () => {
     await until(() => beto!.last("tick")?.players[0]?.index === 9, "avance tras volver");
   });
 
+  test("el servidor contesta el cierre del navegador", async () => {
+    const ana = await join(code, "Ana");
+    ana.ws.close(3000);
+    await until(() => ana.closed, "respuesta al cierre");
+    expect(ana.closed!.code).toBe(3000);
+  });
+
   test("el cierre del socket viejo no desconecta al nuevo", async () => {
     const { players: [ana, beto] } = await start("Ana", "Beto");
     await openGate(code);
@@ -124,6 +131,18 @@ describe("conexión", () => {
     });
     const end = await ana!.wait("roundEnd");
     expect(end.results.map((r) => r.status)).toEqual(["finished", "disconnected"]);
+  });
+
+  test("quien vuelve tarde ve que ya quedó fuera de la ronda", async () => {
+    const { players: [, beto] } = await start("Ana", "Beto");
+    await openGate(code);
+    beto!.ws.close();
+    await until(() => beto!.closed, "cierre");
+    await inside(code, async (r) => {
+      r.slots[1]!.disconnectedAt = Date.now() - 60_000;
+      await r.onTimer("grace");
+    });
+    expect((await join(code, "Beto")).last("welcome")!.race!.typing.done).toBe(true);
   });
 
   test("si la sala se va de memoria, el avance sigue ahí", async () => {
@@ -170,6 +189,26 @@ describe("partida", () => {
     await inside(code, (r) => Promise.all([r.onTimer("hardCap"), r.onTimer("finishGrace")]));
     expect(ana!.inbox.filter((m) => m.t === "roundEnd")).toHaveLength(1);
     expect(ana!.last("roundEnd")!.standings.map((s) => s.totalPoints)).toEqual([25, 18]);
+  });
+
+  test("un tope vencido de la ronda anterior no cierra la nueva", async () => {
+    const { players: [ana] } = await start("Ana", "Beto");
+    await openGate(code);
+    const seen = ana!.inbox.length;
+    await inside(code, async (r) => {
+      const past = Date.now() - 1;
+      await r.timers.set("finishGrace", past);
+      await r.timers.set("hardCap", past);
+      const onTimer = r.onTimer.bind(r);
+      // Mientras se procesa el primero, la ronda termina y empieza otra.
+      r.onTimer = async (kind) => {
+        await onTimer(kind);
+        if (r.room.phase === "intermission") await r.startNextRound();
+      };
+      await r.alarm();
+      expect(r.room).toMatchObject({ round: 2, phase: "countdown" });
+    });
+    await ana!.wait("countdown", seen);
   });
 
   test("una sala inactiva se cierra; una con actividad reprograma el aviso", async () => {
