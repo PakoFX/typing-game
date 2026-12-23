@@ -27,3 +27,7 @@ export function roomCode(random: () => number = Math.random): string {
   for (let i = 0; i < 6; i++) out += ROOM_ALPHABET[Math.floor(random() * ROOM_ALPHABET.length)];
   return out;
 }
+
+export function isUlid(value: string): boolean {
+  return /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(value);
+}

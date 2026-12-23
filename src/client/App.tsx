@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Watermark } from "./components/Credits";
 import { SoundBar } from "./components/SoundBar";
 import { RoomSession } from "./RoomSession";
@@ -6,13 +6,19 @@ import { Profile } from "./screens/Profile";
 import { Boards } from "./screens/Boards";
 import { Home } from "./screens/Home";
 import { Ranked } from "./screens/Ranked";
+import { clearGhostParam, readEntryParams } from "./lib/links";
+import type { SoloSource } from "./state/useSoloPhrase";
 import { Solo } from "./screens/Solo";
 import type { RoomEntry } from "./engine/RaceSocket";
 
 export type View = "home" | "boards" | "profile" | "solo" | "ranked";
 
 export function App() {
-  const [view, setView] = useState<View>("home");
+  const [view, setView] = useState<View | SoloSource>(() => {
+    const { ghostId } = readEntryParams();
+    return ghostId ? { mode: "challenge", ghostId } : "home";
+  });
+  useEffect(clearGhostParam, []);
   const [entry, setEntry] = useState<RoomEntry | null>(null);
   const home = useCallback(() => setView("home"), []);
 
@@ -23,7 +29,8 @@ export function App() {
     }} />
   ) :
     view === "boards" ? <Boards onBack={home} /> :
-    view === "profile" ? <Profile onBack={home} /> :
+    view === "profile" ? <Profile onBack={home} onPractice={phrase => setView({ mode: "practice", phrase })} /> :
+    typeof view === "object" ? <Solo initial={view} onBack={view.mode === "practice" ? () => setView("profile") : home} /> :
     view === "solo" ? <Solo onBack={home} /> :
     view === "ranked" ? (
       <Ranked

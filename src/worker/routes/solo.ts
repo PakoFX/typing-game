@@ -1,8 +1,10 @@
 import { decodeGhost, MAX_GHOST_BYTES } from "../../shared/ghost";
-import { ulid } from "../../shared/ids";
+import { countKeys } from "../../shared/key-stats";
+import { isUlid, ulid } from "../../shared/ids";
 import { computeAccuracy, computeWpm } from "../../shared/wpm";
 import type { Env } from "../index";
 import { fail, json } from "../lib/http";
+import { keyStatsBatch } from "../lib/key-stats";
 import type { SessionUser } from "../lib/session";
 
 /**
@@ -12,6 +14,35 @@ import type { SessionUser } from "../lib/session";
  * Por eso también es la vía más barata para validar el códec antes de que los
  * fantasmas aparezcan en multijugador.
  */
+
+interface GhostRow {
+  id: string;
+  wpm: number;
+  duration_ms: number;
+  data: ArrayBuffer;
+}
+
+function replay(row: GhostRow) {
+  const data = btoa(String.fromCharCode(...new Uint8Array(row.data)));
+  return { id: row.id, wpm: row.wpm, durationMs: row.duration_ms, data };
+}
+
+/** El enlace da acceso a esa grabación, aunque sea privada o haya perdido el récord. */
+export async function challenge(request: Request, env: Env) {
+  const id = (new URL(request.url).searchParams.get("id") ?? "").toUpperCase();
+  if (!isUlid(id)) return fail(400, "El enlace del reto no es válido.");
+  const row = await env.DB.prepare(
+    `SELECT g.id, g.wpm, g.duration_ms, g.data, p.id AS phrase_id, p.text, u.username
+       FROM ghosts g JOIN phrases p ON p.id = g.phrase_id JOIN users u ON u.id = g.user_id
+      WHERE g.id = ? AND u.deleted_at IS NULL`,
+  ).bind(id).first<GhostRow & { phrase_id: string; text: string; username: string }>();
+  if (!row) return fail(404, "Este reto ya no está disponible.");
+  return json({
+    phrase: { id: row.phrase_id, text: row.text },
+    ghost: replay(row),
+    username: row.username,
+  });
+}
 
 /** GET /api/ghosts/pb?phrase=<id> — tu récord personal en esa frase. */
 export async function personalBest(request: Request, env: Env, user: SessionUser | null) {
@@ -24,26 +55,9 @@ export async function personalBest(request: Request, env: Env, user: SessionUser
     `SELECT id, wpm, accuracy, errors, duration_ms, data
        FROM ghosts WHERE user_id = ? AND phrase_id = ? AND is_pb = 1
       ORDER BY wpm DESC LIMIT 1`,
-  ).bind(user.id, phraseId).first<{
-    id: string; wpm: number; accuracy: number; errors: number;
-    duration_ms: number; data: ArrayBuffer;
-  }>();
+  ).bind(user.id, phraseId).first<GhostRow & { accuracy: number; errors: number }>();
 
-  if (!row) return json({ ghost: null });
-
-  // El BLOB viaja en base64: es lo único que sobrevive a JSON sin inventar un
-  // segundo endpoint binario para 500 bytes.
-  const bytes = new Uint8Array(row.data);
-  let binary = "";
-  for (const b of bytes) binary += String.fromCharCode(b);
-
-  return json({
-    ghost: {
-      id: row.id, wpm: row.wpm, accuracy: row.accuracy,
-      errors: row.errors, durationMs: row.duration_ms,
-      data: btoa(binary),
-    },
-  });
+  return json({ ghost: row ? { ...replay(row), accuracy: row.accuracy, errors: row.errors } : null });
 }
 
 /** GET /api/ghosts/records?phrase=<id> — récords de la frase. */
@@ -96,9 +110,9 @@ export async function soloResult(request: Request, env: Env, user: SessionUser |
     return fail(400, "datos_incompletos");
   }
 
-  const phrase = await env.DB.prepare("SELECT id, lang, difficulty, char_len FROM phrases WHERE id = ?")
+  const phrase = await env.DB.prepare("SELECT id, lang, difficulty, char_len, text FROM phrases WHERE id = ?")
     .bind(phraseId)
-    .first<{ id: string; lang: string; difficulty: string; char_len: number }>();
+    .first<{ id: string; lang: string; difficulty: string; char_len: number; text: string }>();
   if (!phrase) return fail(404, "frase_no_encontrada");
 
   // Cotas de plausibilidad, no de seguridad.
@@ -113,10 +127,11 @@ export async function soloResult(request: Request, env: Env, user: SessionUser |
   const ghost = finished ? readGhost(body.ghost, phrase.char_len, durationMs) : null;
   if (ghost === "invalido") return fail(400, "fantasma_no_valido");
 
-  if (!user) return json({ saved: false, wpm, accuracy, reason: "invitado" });
+  if (!user) return json({ saved: false, wpm, accuracy, ghostSaved: false, ghostId: null, reason: "invitado" });
 
   const now = Date.now();
-  await env.DB.prepare(
+  const batch = [
+    env.DB.prepare(
       `INSERT INTO user_stats (user_id, races, matches, wins, podiums, dnf, best_wpm,
                                sum_wpm, sum_accuracy, chars_typed, time_ms, updated_at)
        VALUES (?1, 1, 0, 0, 0, ?2, 0, ?3, ?4, ?5, ?6, ?7)
@@ -128,12 +143,19 @@ export async function soloResult(request: Request, env: Env, user: SessionUser |
          chars_typed  = user_stats.chars_typed + ?5,
          time_ms      = user_stats.time_ms + ?6,
          updated_at   = ?7`,
-    ).bind(user.id, finished ? 0 : 1, wpm, accuracy, charsTyped, durationMs, now).run();
+    ).bind(user.id, finished ? 0 : 1, wpm, accuracy, charsTyped, durationMs, now),
+  ];
 
   // El fantasma solo se guarda si mejora el récord: ux_ghost_pb lo garantiza.
-  let ghostSaved = false;
+  let ghostId: string | null = null;
   if (ghost) {
-    const res = await env.DB.batch([
+    const counts = countKeys(phrase.text, charsTyped, ghost.errors.map(([index]) => index));
+    batch.push(...keyStatsBatch(env.DB, user.id, counts));
+    // El enlace privado necesita un identificador difícil de adivinar.
+    const random = crypto.getRandomValues(new Uint8Array(16));
+    let i = 0;
+    ghostId = ulid(now, () => random[i++]! / 256);
+    batch.push(
       env.DB.prepare(
         `UPDATE ghosts SET is_pb = 0
           WHERE user_id = ? AND phrase_id = ? AND visibility = 'private' AND is_pb = 1 AND wpm < ?`,
@@ -147,25 +169,27 @@ export async function soloResult(request: Request, env: Env, user: SessionUser |
             SELECT 1 FROM ghosts
              WHERE user_id = ?2 AND phrase_id = ?3 AND visibility = 'private' AND is_pb = 1)`,
       ).bind(
-        ulid(now), user.id, phraseId, phrase.lang, phrase.difficulty,
-        wpm, accuracy, errors, durationMs, ghost, ghost.byteLength, now,
+        ghostId, user.id, phraseId, phrase.lang, phrase.difficulty,
+        wpm, accuracy, errors, durationMs, ghost.bytes, ghost.bytes.byteLength, now,
       ),
-    ]);
-    ghostSaved = (res[1]?.meta?.changes ?? 0) > 0;
+    );
   }
 
-  return json({ saved: true, wpm, accuracy, finished, ghostSaved });
+  const results = await env.DB.batch(batch);
+  // Cuando hay fantasma, la última sentencia intenta insertar el nuevo récord.
+  if (!results.at(-1)?.meta.changes) ghostId = null;
+  return json({ saved: true, wpm, accuracy, finished, ghostSaved: ghostId !== null, ghostId });
 }
 
 /** Decodifica el fantasma y comprueba que cuadre con el resultado declarado. */
-function readGhost(raw: unknown, chars: number, durationMs: number): Uint8Array | null | "invalido" {
+function readGhost(raw: unknown, chars: number, durationMs: number) {
   if (typeof raw !== "string" || raw.length === 0) return null;
   try {
     const bytes = Uint8Array.from(atob(raw), (c) => c.charCodeAt(0));
     if (bytes.byteLength > MAX_GHOST_BYTES) return null; // demasiado largo: vale el resultado, sin fantasma
     const run = decodeGhost(bytes);
     const last = run.charTimes[run.charTimes.length - 1] ?? 0;
-    return run.charTimes.length === chars && last <= durationMs + 1 ? bytes : "invalido";
+    return run.charTimes.length === chars && last <= durationMs + 1 ? { bytes, errors: run.errors } : "invalido";
   } catch {
     return "invalido";
   }

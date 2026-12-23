@@ -1,4 +1,6 @@
 import useSWR from "swr";
+import { PracticePanel } from "../components/PracticePanel";
+import type { SoloPhrase } from "../state/useSoloPhrase";
 import { Retry } from "../components/Retry";
 import { Credits } from "../components/Credits";
 import { RankBadge, Trophy } from "../components/icons";
@@ -26,14 +28,17 @@ function Stat({ value, label, hot }: { value: string | number; label: string; ho
   );
 }
 
-export function Profile({ onBack }: { onBack: () => void }) {
+export function Profile({ onBack, onPractice }: {
+  onBack: () => void;
+  onPractice: (phrase: SoloPhrase) => void;
+}) {
   const { data, isLoading, error, mutate } = useSWR<ProfileData>("/api/profile", fetcher);
 
   return (
     <div className="profile">
       {error ? <Retry error={error} retry={() => void mutate()} /> :
         isLoading ? <p role="status">Cargando…</p> :
-        data?.user ? <ProfileDetails data={data} /> :
+        data?.user ? <ProfileDetails data={data} onPractice={onPractice} /> :
         <p className="muted center">Inicia sesión para ver tu perfil.</p>}
       <div className="results-actions">
         <button className="btn btn-ghost btn-lg" onClick={onBack}>Volver</button>
@@ -43,7 +48,7 @@ export function Profile({ onBack }: { onBack: () => void }) {
   );
 }
 
-function ProfileDetails({ data }: { data: ProfileData }) {
+function ProfileDetails({ data, onPractice }: { data: ProfileData; onPractice: (phrase: SoloPhrase) => void }) {
   const s = data.stats;
   // La media es sum/races, no un recálculo por escaneo de round_results.
   const avgWpm = s && s.races > 0 ? Math.round(s.sum_wpm / s.races) : 0;
@@ -63,6 +68,8 @@ function ProfileDetails({ data }: { data: ProfileData }) {
           <Stat value={s?.podiums ?? 0} label="Podios" />
         </div>
       </section>
+
+      <PracticePanel onPractice={onPractice} />
 
       {data.elo && (
         <section className="panel">

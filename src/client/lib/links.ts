@@ -1,3 +1,5 @@
+import { isUlid } from "../../shared/ids";
+
 /**
  * Enlaces de invitación y de referido.
  *
@@ -11,18 +13,34 @@
 
 export interface EntryParams {
   roomCode: string | null;
+  ghostId: string | null;
   referrer: string | null;
 }
 
 export function readEntryParams(search = location.search): EntryParams {
   const p = new URLSearchParams(search);
   const sala = (p.get("sala") ?? "").toUpperCase();
+  const ghostId = (p.get("fantasma") ?? "").toUpperCase();
   const de = (p.get("de") ?? "").trim();
 
   return {
+    ghostId: isUlid(ghostId) ? ghostId : null,
     roomCode: /^[A-Z0-9]{6}$/.test(sala) ? sala : null,
     referrer: de.length > 0 && de.length <= 15 ? de : null,
   };
+}
+
+export function ghostUrl(id: string): string {
+  const url = new URL(location.origin);
+  url.searchParams.set("fantasma", id);
+  return url.toString();
+}
+
+export function clearGhostParam() {
+  const url = new URL(location.href);
+  if (!url.searchParams.has("fantasma")) return;
+  url.searchParams.delete("fantasma");
+  history.replaceState(history.state, "", url);
 }
 
 export function inviteUrl(roomCode: string, referrer?: string | null): string {

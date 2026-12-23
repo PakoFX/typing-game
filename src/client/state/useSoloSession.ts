@@ -8,7 +8,7 @@ import { encodeBase64, post } from "../lib/api";
 interface Result {
   wpm: number;
   accuracy: number;
-  ghostSaved: boolean;
+  ghostId: string | null;
 }
 
 export function useSoloSession(phrase?: { id: string; text: string }) {
@@ -16,6 +16,7 @@ export function useSoloSession(phrase?: { id: string; text: string }) {
   const stop = useRef<(() => void) | null>(null);
   const request = useRef<AbortController | null>(null);
   const [start, setStart] = useState<number | null>(null);
+  const [durationMs, setDurationMs] = useState<number>();
   const [typing, setTyping] = useState<TypingState>();
   const [result, setResult] = useState<Result>();
   const [failure, setFailure] = useState<{ error: Error; retry: () => void }>();
@@ -59,6 +60,7 @@ export function useSoloSession(phrase?: { id: string; text: string }) {
         if (!state.done) return;
         finish();
         setStart(null);
+        setDurationMs(at);
         void save({
           phraseId: phrase.id, charsTyped: state.index, charsTotal: charsOf(phrase.text).length,
           errors: state.errors, durationMs: at,
@@ -79,5 +81,5 @@ export function useSoloSession(phrase?: { id: string; text: string }) {
     setTyping(engine.getState());
   }
 
-  return { input, begin, start, typing, result, failure };
+  return { input, begin, start, durationMs, typing, result, failure };
 }

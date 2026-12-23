@@ -76,3 +76,12 @@
   }
   .rider { max-width: 100%; }
 }
+
+.weak-keys {
+  display: flex; flex-wrap: wrap; gap: 10px 20px;
+  list-style: none; margin: 0 0 16px; padding: 0; font-family: var(--mono);
+}
+.weak-keys kbd {
+  display: inline-block; min-width: 2em; padding: 5px; text-align: center;
+  background: var(--turf-night); border: 1px solid var(--turf-line); color: var(--sodium);
+}
