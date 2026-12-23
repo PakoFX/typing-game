@@ -4,6 +4,9 @@
  *
  * Uso: bun run scripts/smoke-ranked.ts
  */
+import type { RoomSettings } from "../src/shared/protocol";
+import { connectRoom, sleep, type MessageOf, type RoomClient } from "./lib/client";
+
 const BASE = "http://127.0.0.1:8787";
 const H = { Origin: BASE, "Content-Type": "application/json" };
 
@@ -12,7 +15,6 @@ const check = (label: string, ok: boolean, detail = "") => {
   console.log(`  ${ok ? "PASA" : "FALLA"}  ${label}${detail ? ` — ${detail}` : ""}`);
   if (!ok) fallos++;
 };
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Cada usuario lleva su propia cookie: aquí no hay navegador que la guarde. */
 async function crearUsuario(username: string): Promise<string> {
@@ -31,11 +33,26 @@ async function crearUsuario(username: string): Promise<string> {
   return cookie;
 }
 
+interface QueueResponse {
+  status: "queued" | "matched";
+  roomCode?: string;
+  settings?: RoomSettings;
+  position?: number;
+  waiting?: number;
+}
+
+interface ProfileResponse {
+  elo?: { rating: number; placements_left: number } | null;
+  history: { elo_delta: number | null }[];
+}
+
 const api = (cookie: string) => ({
-  get: (path: string) => fetch(`${BASE}${path}`, { headers: { Cookie: cookie } }).then((r) => r.json()),
-  post: (path: string, body: unknown = {}) =>
+  get: <T>(path: string) =>
+    fetch(`${BASE}${path}`, { headers: { Cookie: cookie } })
+      .then((r) => r.json() as Promise<T>),
+  post: <T>(path: string, body: unknown = {}) =>
     fetch(`${BASE}${path}`, { method: "POST", headers: { ...H, Cookie: cookie }, body: JSON.stringify(body) })
-      .then((r) => r.json()),
+      .then((r) => r.json() as Promise<T>),
 });
 
 const sufijo = Date.now().toString(36).slice(-4);
@@ -44,89 +61,85 @@ const cookies = await Promise.all(nombres.map(crearUsuario));
 console.log(`\n3 cuentas: ${nombres.join(", ")}\n`);
 
 // --- cola ---
-const respuestas = [];
-for (const c of cookies) respuestas.push(await api(c).post("/api/ranked/queue"));
+const respuestas: QueueResponse[] = [];
+for (const c of cookies) respuestas.push(await api(c).post<QueueResponse>("/api/ranked/queue"));
 
-const emparejado = respuestas.find((r: any) => r.status === "matched") as any;
-check("los tres entran y se forma partida", Boolean(emparejado?.roomCode), emparejado?.roomCode);
-if (!emparejado?.roomCode) { console.log("\nSIN SALA\n"); process.exit(1); }
+const emparejado = respuestas.find((r) => r.status === "matched");
+const roomCode = emparejado?.roomCode;
+check("los tres entran y se forma partida", Boolean(roomCode), roomCode ?? "");
+if (!roomCode) { console.log("\nSIN SALA\n"); process.exit(1); }
 
-const room: string = emparejado.roomCode;
+const room: string = roomCode!;
 
 // --- conectarse a la sala de ranked ---
-function conectar(cookie: string, nombre: string) {
-  const ws = new WebSocket(
-    `${BASE.replace(/^http/, "ws")}/ws/room?room=${room}&name=${nombre}&ranked=1`,
-    { headers: { Origin: BASE, Cookie: cookie } } as any,
-  );
-  const inbox: any[] = [];
-  ws.addEventListener("message", (e) => inbox.push(JSON.parse(String((e as MessageEvent).data))));
-  const waitFor = (t: string, ms = 25000) =>
-    new Promise<any>((res, rej) => {
-      const t0 = Date.now();
-      const poll = setInterval(() => {
-        const f = inbox.find((m) => m.t === t);
-        if (f) { clearInterval(poll); res(f); }
-        else if (Date.now() - t0 > ms) { clearInterval(poll); rej(new Error(`timeout '${t}' en ${nombre}`)); }
-      }, 50);
-    });
-  return new Promise<{ ws: WebSocket; inbox: any[]; waitFor: typeof waitFor }>((res, rej) => {
-    ws.addEventListener("error", () => rej(new Error(`ws error ${nombre}`)));
-    ws.addEventListener("open", async () => { await waitFor("welcome"); res({ ws, inbox, waitFor }); });
-  });
+const jugadores: RoomClient[] = [];
+for (let i = 0; i < 3; i++) {
+  jugadores.push(await connectRoom({
+    base: BASE,
+    room,
+    name: nombres[i]!,
+    ranked: true,
+    cookie: cookies[i]!,
+    timeoutMs: 25000,
+  }));
 }
-
-const jugadores = [];
-for (let i = 0; i < 3; i++) jugadores.push(await conectar(cookies[i]!, nombres[i]!));
 await sleep(600);
 
-const w = jugadores[0]!.inbox.find((m) => m.t === "welcome");
-const roster = jugadores[0]!.inbox.filter((m) => m.t === "players").pop() ?? w;
+const w = await jugadores[0]!.waitFor("welcome");
+const roster = jugadores[0]!.inbox
+  .filter((m): m is MessageOf<"players"> => m.t === "players")
+  .pop() ?? w;
 check("la sala tiene a los tres", roster.players.length === 3, `${roster.players.length} jugadores`);
 check("las reglas de ranked son fijas: 3 rondas", w.settings.totalRounds === 3);
 
 // El anfitrión intenta cambiar las reglas: en ranked no debe poder.
-jugadores[0]!.ws.send(JSON.stringify({ t: "settings", settings: { totalRounds: 1, difficulty: "facil" } }));
+jugadores[0]!.send({ t: "settings", settings: { totalRounds: 1, difficulty: "facil" } });
 await sleep(500);
-const tras = jugadores[0]!.inbox.filter((m) => m.t === "settings").pop();
+const tras = jugadores[0]!.inbox
+  .filter((m): m is MessageOf<"settings"> => m.t === "settings")
+  .pop();
 check("el anfitrión NO puede cambiar las reglas en ranked", !tras || tras.settings.totalRounds === 3);
 
 // --- 3 rondas: A gana siempre, C abandona siempre ---
 for (let ronda = 1; ronda <= 3; ronda++) {
-  jugadores[0]!.ws.send(JSON.stringify({ t: "start" }));
-  const cd = await jugadores[0]!.waitFor("countdown");
+  const cd = await jugadores[0]!.waitFor("countdown", 40000);
   await sleep(cd.startAt - cd.serverTime + 300);
-  const texto: string = cd.text;
-  const n = [...texto].length;
+  const chars = Array.from(cd.text);
+  const n = chars.length;
 
   // A termina rápido, B más lento, C abandona.
   for (const [idx, paso] of [[0, 40], [1, 70]] as const) {
     void (async () => {
       for (let i = 0; i < n; i++) {
-        jugadores[idx]!.ws.send(JSON.stringify({ t: "keys", n: i, ev: [paso, texto.codePointAt(i)] }));
+        jugadores[idx]!.send({
+          t: "keys",
+          epoch: cd.epoch,
+          n: i + 1,
+          ev: [paso, chars[i]!.codePointAt(0)!],
+        });
         await sleep(paso);
       }
     })();
   }
   await sleep(400);
-  if (ronda === 1) jugadores[2]!.ws.send(JSON.stringify({ t: "leave" }));
-  if (ronda === 1) setTimeout(() => jugadores[2]!.ws.close(), 200);
+  if (ronda === 1) jugadores[2]!.send({ t: "leave" });
+  if (ronda === 1) setTimeout(() => jugadores[2]!.close(), 200);
 
   const fin = await jugadores[0]!.waitFor("roundEnd", 40000);
-  jugadores.forEach((j) => { j.inbox.length = 0; });
-  console.log(`  ronda ${ronda}: ${fin.results.map((r: any) => `${r.rank}º ${r.nickname}`).join(", ")}`);
+  jugadores.forEach((j) => j.clearInbox());
+  console.log(`  ronda ${ronda}: ${fin.results.map((r) => `${r.rank}º ${r.nickname}`).join(", ")}`);
   if (!fin.hasNextRound) break;
   await sleep(400);
 }
 
 await sleep(2500);
-jugadores.forEach((j) => j.ws.close());
+jugadores.forEach((j) => j.close());
 
 // --- comprobar el Elo ---
-const perfilA: any = await api(cookies[0]!).get("/api/profile");
-const perfilB: any = await api(cookies[1]!).get("/api/profile");
+const perfilA = await api(cookies[0]!).get<ProfileResponse>("/api/profile");
+const perfilB = await api(cookies[1]!).get<ProfileResponse>("/api/profile");
 
-check("se creó rating de temporada", Boolean(perfilA.elo), JSON.stringify(perfilA.elo?.rating));
+check("se creó rating de temporada", Boolean(perfilA.elo), JSON.stringify(perfilA.elo?.rating) ?? "");
 check("el ganador sube", (perfilA.elo?.rating ?? 1200) > 1200, `${perfilA.elo?.rating}`);
 check("el segundo no sube tanto como el primero",
   (perfilB.elo?.rating ?? 1200) < (perfilA.elo?.rating ?? 1200),
@@ -136,8 +149,8 @@ check("quedan colocaciones pendientes", (perfilA.elo?.placements_left ?? 10) ===
 check("la partida aparece en el historial", perfilA.history.length >= 1, `${perfilA.history.length}`);
 check("el historial trae el delta de Elo", perfilA.history[0]?.elo_delta !== null,
   `${perfilA.history[0]?.elo_delta}`);
-check("el ranked no muestra a quien está en colocaciones",
-  ((await api(cookies[0]!).get("/api/leaderboard?kind=ranked")) as any).rows.length === 0);
+const tabla = await api(cookies[0]!).get<{ rows: unknown[] }>("/api/leaderboard?kind=ranked");
+check("el ranked no muestra a quien está en colocaciones", tabla.rows.length === 0);
 
 console.log(`\n${fallos === 0 ? "TODO EN VERDE" : `${fallos} FALLO(S)`}\n`);
 process.exit(fallos === 0 ? 0 : 1);

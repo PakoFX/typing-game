@@ -7,32 +7,37 @@
  *
  * Uso: bun run scripts/join-as.ts <SALA> [nombre] [caracteres] [ms/char]
  */
+import type { ServerMessage } from "../src/shared/protocol";
+import { openRoomSocket, sleep } from "./lib/client";
+
 const BASE = "http://127.0.0.1:8787";
 const [room, name = "Rival", chars = "40", pace = "70"] = process.argv.slice(2);
 if (!room) throw new Error("Falta el código de sala");
 
-const ws = new WebSocket(
-  `${BASE.replace(/^http/, "ws")}/ws/room?room=${room}&name=${encodeURIComponent(name)}`,
-  { headers: { Origin: BASE } } as any,
-);
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const ws = openRoomSocket({ base: BASE, room, name });
 
 ws.addEventListener("open", () => console.log(`${name}: conectado a ${room}`));
 
-ws.addEventListener("message", async (e) => {
-  const msg = JSON.parse(String((e as MessageEvent).data));
+ws.addEventListener("message", async (e: MessageEvent) => {
+  const msg = JSON.parse(String(e.data)) as ServerMessage;
 
   if (msg.t === "welcome") console.log(`${name}: slot ${msg.you.slot}`);
 
   if (msg.t === "countdown") {
     const texto: string = msg.text;
-    const limite = Math.min(Number(chars), [...texto].length);
+    const puntos = Array.from(texto);
+    const limite = Math.min(Number(chars), puntos.length);
     await sleep(msg.startAt - msg.serverTime + 300);
     console.log(`${name}: tecleando ${limite} caracteres`);
 
+    let n = 1;
     for (let i = 0; i < limite; i++) {
-      ws.send(JSON.stringify({ t: "keys", n: i, ev: [Number(pace), texto.codePointAt(i)] }));
+      ws.send(JSON.stringify({
+        t: "keys",
+        epoch: msg.epoch,
+        n: n++,
+        ev: [Number(pace), puntos[i]!.codePointAt(0)!],
+      }));
       await sleep(Number(pace));
     }
     console.log(`${name}: parado en ${limite}`);
