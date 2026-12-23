@@ -1,11 +1,18 @@
 import type { Env } from "../index";
 import type { EmailContent } from "./email-messages";
 import { renderEmail } from "./email-template";
+import { DAILY_MAX, DAILY_ROUTINE_MAX, spendDailyMail } from "./mail-quota";
 
 export const emailEnabled = (env: Env) => Boolean(env.RESEND_API_KEY && env.EMAIL_FROM);
 
-/** Manda un correo con Resend. Lanza si no lo acepta. */
+/** Aparta un envío del tope del día y lo manda. */
 export async function sendEmail(env: Env, to: string, content: EmailContent): Promise<void> {
+  await spendDailyMail(env, content.security ? DAILY_MAX : DAILY_ROUTINE_MAX);
+  await deliverEmail(env, to, content);
+}
+
+/** Manda un correo con Resend, ya apartado del tope. Lanza si no lo acepta. */
+export async function deliverEmail(env: Env, to: string, content: EmailContent): Promise<void> {
   const res = await fetch(`${env.SERVICES_BASE ?? "https://api.resend.com"}/emails`, {
     method: "POST",
     headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, "content-type": "application/json" },

@@ -17,6 +17,7 @@ export interface SessionUser {
   flags: number;
   mount: string;
   hat: string;
+  sessionId: string;
   /** Cuándo se inició esta sesión. */
   signedInAt: number;
 }
@@ -136,7 +137,7 @@ export async function getSessionUser(
 
   return {
     id: row.id, username: row.username, role: row.role, flags: row.flags, mount: row.mount, hat: row.hat,
-    signedInAt: row.created_at,
+    sessionId: row.sid, signedInAt: row.created_at,
   };
 }
 

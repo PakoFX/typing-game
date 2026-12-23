@@ -14,11 +14,22 @@ interface AccountData {
   hasPassword: boolean;
 }
 
-/** Correo, Google y baja. Solo lo ve quien es dueño de la ficha. */
+/** Correo, contraseña, Google y baja. Solo lo ve quien es dueño de la ficha. */
 export function AccountSettings({ onDeleted }: { onDeleted: () => void }) {
   const { data: me } = useSWR<Me>("/api/auth/me", fetcher<Me>);
   const { data, error, mutate } = useSWR<AccountData>("/api/auth/account", fetcher<AccountData>);
-  const [open, setOpen] = useState<"email" | "google" | "delete" | null>(null);
+  const [open, setOpen] = useState<"email" | "password" | "google" | "unlink" | "delete" | null>(null);
+  const [notice, setNotice] = useState("");
+  const toggle = (form: NonNullable<typeof open>) => {
+    setNotice("");
+    setOpen(open === form ? null : form);
+  };
+  const done = (form: typeof open) => (text: string) => {
+    // Pudo abrirse otro formulario mientras contestaba el servidor.
+    setOpen((now) => (now === form ? null : now));
+    setNotice(text);
+    void mutate();
+  };
 
   return (
     <section className="panel">
@@ -31,19 +42,29 @@ export function AccountSettings({ onDeleted }: { onDeleted: () => void }) {
           <p>{data.google ? "Google está conectado." : "Google no está conectado."}</p>
           <div className="row">
             {me?.methods?.email && (
-              <button className="btn" aria-expanded={open === "email"} onClick={() => setOpen(open === "email" ? null : "email")}>
+              <button className="btn" aria-expanded={open === "email"} onClick={() => toggle("email")}>
                 {data.email ? "Cambiar correo" : "Agregar correo"}
               </button>
             )}
+            <button className="btn" aria-expanded={open === "password"} onClick={() => toggle("password")}>
+              {data.hasPassword ? "Cambiar contraseña" : "Crear contraseña"}
+            </button>
             {me?.methods?.google && !data.google && (
-              <button className="btn" aria-expanded={open === "google"}
-                onClick={() => setOpen(open === "google" ? null : "google")}>Conectar Google</button>
+              <button className="btn" aria-expanded={open === "google"} onClick={() => toggle("google")}>Conectar Google</button>
+            )}
+            {data.google && (
+              <button className="btn" aria-expanded={open === "unlink"} onClick={() => toggle("unlink")}>Desconectar Google</button>
             )}
             <button className="btn btn-ghost" aria-expanded={open === "delete"}
-              onClick={() => setOpen(open === "delete" ? null : "delete")}>Borrar cuenta</button>
+              onClick={() => toggle("delete")}>Borrar cuenta</button>
           </div>
           {open === "email" && <EmailForm hasPassword={data.hasPassword} />}
+          {open === "password" && <PasswordForm hasPassword={data.hasPassword} onDone={done("password")} />}
           {open === "google" && <GoogleForm />}
+          {open === "unlink" && (data.hasPassword
+            ? <UnlinkForm onDone={done("unlink")} />
+            : <p>Primero crea una contraseña. Sin ella ya no podrías entrar a tu cuenta.</p>)}
+          <p role="status">{notice}</p>
           {open === "delete" && me?.user && (
             <DeleteForm username={me.user.username} hasPassword={data.hasPassword} onDeleted={onDeleted} />
           )}
@@ -61,7 +82,7 @@ function EmailForm({ hasPassword }: { hasPassword: boolean }) {
     await post("/api/auth/email", { email, password });
     setSent(true);
   });
-  if (sent) return <p role="status">Te mandamos un enlace a <strong className="wrap">{email}</strong>. Ábrelo para confirmar el correo.</p>;
+  if (sent) return <p role="status">Te mandamos un mensaje a <strong className="wrap">{email}</strong>. Ábrelo para terminar.</p>;
   return (
     <form onSubmit={submit}>
       <Field label="Correo" type="email" autoComplete="email" maxLength={254} required value={email} onChange={setEmail} />
@@ -70,6 +91,45 @@ function EmailForm({ hasPassword }: { hasPassword: boolean }) {
                value={password} onChange={setPassword} />
       )}
       <button className="btn btn-primary" disabled={busy}>Mandar confirmación</button>
+      <FormError>{error}</FormError>
+    </form>
+  );
+}
+
+function PasswordForm({ hasPassword, onDone }: { hasPassword: boolean; onDone: (notice: string) => void }) {
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const { busy, error, submit } = useSubmit(async () => {
+    await post("/api/auth/password", { current, next });
+    onDone("Contraseña guardada. Se cerró la sesión en los demás dispositivos.");
+  });
+  return (
+    <form onSubmit={submit}>
+      {hasPassword && (
+        <Field label="Contraseña actual" type="password" autoComplete="current-password" maxLength={200} required
+               value={current} onChange={setCurrent} />
+      )}
+      <Field label="Contraseña nueva" type="password" autoComplete="new-password" maxLength={200} required
+             value={next} onChange={setNext} />
+      <p className="hint">Mínimo 10 caracteres. Se cerrará la sesión en los demás dispositivos.</p>
+      <button className="btn btn-primary" disabled={busy}>Guardar contraseña</button>
+      <FormError>{error}</FormError>
+    </form>
+  );
+}
+
+function UnlinkForm({ onDone }: { onDone: (notice: string) => void }) {
+  const [password, setPassword] = useState("");
+  const { busy, error, submit } = useSubmit(async () => {
+    await post("/api/auth/google/unlink", { password });
+    onDone("Google quedó desconectado. Desde ahora entras con tu usuario y contraseña.");
+  });
+  return (
+    <form onSubmit={submit}>
+      <p>Tu correo de recuperación no cambia. Se cerrará la sesión en los demás dispositivos.</p>
+      <Field label="Contraseña actual" type="password" autoComplete="current-password" maxLength={200} required
+             value={password} onChange={setPassword} />
+      <button className="btn btn-primary" disabled={busy}>Quitar Google de mi cuenta</button>
       <FormError>{error}</FormError>
     </form>
   );

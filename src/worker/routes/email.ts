@@ -1,10 +1,11 @@
 import { normalizeEmail, validateEmail, validatePassword } from "../../shared/auth-validate";
 import type { Env } from "../index";
-import { emailEnabled, notify, sendEmail } from "../lib/email";
+import { deliverEmail, emailEnabled, notify, sendEmail } from "../lib/email";
 import {
   confirmEmailMessage, emailChangedMessage, emailInUseMessage, passwordChangedMessage, resetMessage, welcomeEmail,
 } from "../lib/email-messages";
 import { fail, json, readBody, sha256Hex } from "../lib/http";
+import { DAILY_MAX, DAILY_ROUTINE_MAX, MailQuotaError, routineMailSpent, spendDailyMail } from "../lib/mail-quota";
 import { hashPassword } from "../lib/password";
 import { prepareSession, type SessionUser } from "../lib/session";
 import { clearThrottle, clientIp, spendAttempt } from "../lib/throttle";
@@ -12,6 +13,7 @@ import { findToken, issueToken } from "../lib/tokens";
 import { isUniqueError } from "../lib/users";
 import { confirmIdentity } from "./auth";
 
+const QUOTA = "Por hoy ya no podemos mandar más correos. Intenta mañana.";
 const EXPIRED = "El enlace ya se usó o venció. Pide otro.";
 
 /** Freno por dirección y por red: que nadie use el juego para llenar un buzón ajeno. */
@@ -31,8 +33,10 @@ async function sendConfirmation(
   // Se le avisa al buzón y no a quien lo pide: así no se revela que ya tiene cuenta.
   if (owner) return sendEmail(env, email, emailInUseMessage(env.APP_ORIGIN));
 
+  // Primero el envío: el enlace nuevo anula al anterior, y sin cupo no llegaría ninguno.
+  await spendDailyMail(env, DAILY_ROUTINE_MAX);
   const url = `${env.APP_ORIGIN}/#confirmar=${await issueToken(env, "confirm", { userId: user.id, email })}`;
-  return sendEmail(env, email, isNew
+  return deliverEmail(env, email, isNew
     ? welcomeEmail(env.APP_ORIGIN, user.username, url)
     : confirmEmailMessage(user.username, url));
 }
@@ -42,6 +46,7 @@ export async function confirmOnRegister(
   request: Request, env: Env, user: { id: string; username: string }, email: string,
 ) {
   try {
+    if (await routineMailSpent(env)) throw new MailQuotaError();
     if (await mailThrottled(request, env, email)) return;
     await sendConfirmation(env, user, email, true);
   } catch (err) {
@@ -64,11 +69,13 @@ export async function setEmail(request: Request, env: Env, user: SessionUser) {
   if (await env.DB.prepare("SELECT 1 FROM users WHERE id = ? AND email = ?").bind(user.id, email).first()) {
     return fail(400, "Ese ya es el correo de tu cuenta.");
   }
+  if (await routineMailSpent(env)) return fail(503, QUOTA);
   const throttled = await mailThrottled(request, env, email);
   if (throttled) return throttled;
   try {
     await sendConfirmation(env, user, email);
   } catch (err) {
+    if (err instanceof MailQuotaError) return fail(503, QUOTA);
     console.error("correo de confirmación", err);
     return fail(502, "No se pudo mandar el correo. Intenta más tarde.");
   }
@@ -105,7 +112,10 @@ export async function confirmEmail(request: Request, env: Env, ctx: ExecutionCon
   return json({ ok: true });
 }
 
-/** POST /api/auth/recover — responde igual y en el mismo tiempo exista o no la cuenta. */
+/**
+ * POST /api/auth/recover — responde igual y en el mismo tiempo exista o no la
+ * cuenta. Tampoco avisa si se acabó el cupo: solo lo gastan las que existen.
+ */
 export async function requestReset(request: Request, env: Env, ctx: ExecutionContext) {
   if (!emailEnabled(env)) return fail(503, "El correo no está disponible por ahora.");
   const { email: raw } = await readBody(request);
@@ -119,8 +129,9 @@ export async function requestReset(request: Request, env: Env, ctx: ExecutionCon
     const user = await env.DB.prepare("SELECT id, username FROM users WHERE email = ? AND deleted_at IS NULL")
       .bind(email).first<{ id: string; username: string }>();
     if (!user) return;
+    await spendDailyMail(env, DAILY_MAX);
     const token = await issueToken(env, "reset", { userId: user.id, email });
-    await sendEmail(env, email, resetMessage(user.username, `${env.APP_ORIGIN}/#restablecer=${token}`));
+    await deliverEmail(env, email, resetMessage(user.username, `${env.APP_ORIGIN}/#restablecer=${token}`));
   })().catch((err) => console.error("correo de recuperación", err)));
   return json({ ok: true });
 }

@@ -2,10 +2,11 @@ import { validateUsername } from "../../shared/auth-validate";
 import type { Env } from "../index";
 import { buildCookie, clearCookie, fail, hostCookie, isSecure, json, readBody, readCookie } from "../lib/http";
 import { notify, notifyUser } from "../lib/email";
-import { googleLinkedMessage, welcomeEmail } from "../lib/email-messages";
+import { googleLinkedMessage, googleUnlinkedMessage, welcomeEmail } from "../lib/email-messages";
+import { hashPassword } from "../lib/password";
 import { track } from "../lib/metrics";
 import { confirmIdentity } from "./auth";
-import { createSession, type SessionUser } from "../lib/session";
+import { createSession, prepareSession, type SessionUser } from "../lib/session";
 import { findToken, issueToken, newToken } from "../lib/tokens";
 import { insertUser, isUniqueError } from "../lib/users";
 
@@ -78,7 +79,7 @@ export async function googleCallback(request: Request, env: Env, ctx: ExecutionC
 
   if (linkTo) {
     if (user?.id !== linkTo) return back("error");
-    const outcome = await linkAccount(env, linkTo, identity);
+    const outcome = await linkAccount(env, user, identity);
     if (outcome === "conectada") {
       notifyUser(env, ctx, linkTo, googleLinkedMessage(env.APP_ORIGIN, user.username));
     }
@@ -135,11 +136,41 @@ export async function googleSignup(request: Request, env: Env, ctx: ExecutionCon
   return Response.json({ ok: true }, { headers });
 }
 
-async function linkAccount(env: Env, userId: string, { sub, email }: Identity): Promise<Outcome> {
+/** POST /api/auth/google/unlink — quita Google y cierra las sesiones que se abrieron con él. */
+export async function unlinkGoogle(request: Request, env: Env, ctx: ExecutionContext, user: SessionUser) {
+  const row = await env.DB.prepare("SELECT google_sub, has_password FROM users WHERE id = ?")
+    .bind(user.id).first<{ google_sub: string | null; has_password: number }>();
+  if (!row?.google_sub) return fail(400, "Google no está conectado.");
+  if (!row.has_password) return fail(400, "Primero crea una contraseña: sin ella ya no podrías entrar.");
+  const { password } = await readBody(request);
+  const current = await confirmIdentity(request, env, user, password);
+  if (current instanceof Response) return current;
+
+  // La misma contraseña con otro hash: toda sesión se abre contra el hash que
+  // leyó, así que una entrada con Google a medias ya no llega a crearse.
+  const fresh = await hashPassword(password as string);
+  const session = await prepareSession(env, request, user.id, fresh.hash);
+  const [updated] = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE users SET google_sub = NULL, password_hash = ?, password_salt = ?, kdf_iterations = ?
+        WHERE id = ? AND google_sub = ? AND password_hash = ?`,
+    ).bind(fresh.hash, fresh.salt, fresh.iterations, user.id, row.google_sub, current),
+    env.DB.prepare("DELETE FROM sessions WHERE user_id = ?1 AND EXISTS (SELECT 1 FROM users WHERE id = ?1 AND password_hash = ?2)")
+      .bind(user.id, fresh.hash),
+    session.insert,
+  ]);
+  if (!updated!.meta.changes) return fail(409, "La cuenta cambió mientras tanto. Recarga la página.");
+  notifyUser(env, ctx, user.id, googleUnlinkedMessage(env.APP_ORIGIN, user.username));
+  return json({ ok: true }, { headers: { "set-cookie": session.cookie } });
+}
+
+async function linkAccount(env: Env, { id: userId, sessionId }: SessionUser, { sub, email }: Identity): Promise<Outcome> {
   try {
     const { meta } = await env.DB.prepare(
-      "UPDATE users SET google_sub = ? WHERE id = ? AND google_sub IS NULL AND deleted_at IS NULL",
-    ).bind(sub, userId).run();
+      // La sesión pudo cerrarse mientras Google contestaba.
+      `UPDATE users SET google_sub = ? WHERE id = ? AND google_sub IS NULL AND deleted_at IS NULL
+          AND EXISTS (SELECT 1 FROM sessions WHERE id = ?)`,
+    ).bind(sub, userId, sessionId).run();
     if (!meta.changes) return "error";
   } catch (err) {
     if (isUniqueError(err)) return "google-en-uso";

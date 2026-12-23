@@ -1,7 +1,7 @@
 import { changePassword, login, logout, me, register } from "./routes/auth";
 import { deleteAccount, getAccount } from "./routes/account";
 import { confirmEmail, requestReset, resetPassword, setEmail } from "./routes/email";
-import { googleCallback, googleSignup, googleStart } from "./routes/google";
+import { googleCallback, googleSignup, googleStart, unlinkGoogle } from "./routes/google";
 import { randomPhrase } from "./routes/phrases";
 import { leaderboard, profile } from "./routes/boards";
 import { practice } from "./routes/practice";
@@ -124,12 +124,14 @@ export default {
         case "GET /api/auth/account":
         case "POST /api/auth/email":
         case "POST /api/auth/delete":
+        case "POST /api/auth/google/unlink":
         case "POST /api/auth/password": {
           const user = await getSessionUser(env, request, ctx);
           if (!user) return fail(401, "Necesitas iniciar sesión.");
           if (route === "GET /api/auth/account") return await getAccount(env, user);
           if (route === "POST /api/auth/email") return await setEmail(request, env, user);
           if (route === "POST /api/auth/delete") return await deleteAccount(request, env, user);
+          if (route === "POST /api/auth/google/unlink") return await unlinkGoogle(request, env, ctx, user);
           return await changePassword(request, env, ctx, user);
         }
 

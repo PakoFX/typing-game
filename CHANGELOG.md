@@ -2,6 +2,11 @@
 
 La versión vigente aparece al pie de la página y sale de `package.json`. El primer número cambia con una reescritura, el segundo con funciones nuevas y el tercero con correcciones.
 
+## 1.5.0
+
+- «Mi ficha» permite cambiar o crear la contraseña y desconectar Google.
+- Tope de 30 correos al día, con 10 reservados para recuperar cuentas y avisar de cambios.
+
 ## 1.4.0
 
 - Correos con diseño propio.

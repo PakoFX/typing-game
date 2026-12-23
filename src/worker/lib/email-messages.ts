@@ -5,6 +5,8 @@
  */
 export interface EmailContent {
   subject: string;
+  /** Recuperar la cuenta o avisar de un cambio: tiene envíos reservados cada día. */
+  security?: true;
   /** Lo que se lee en la bandeja junto al asunto. */
   preview: string;
   title: string;
@@ -80,6 +82,7 @@ export function emailInUseMessage(origin: string): EmailContent {
 
 export function resetMessage(username: string, url: string): EmailContent {
   return {
+    security: true,
     subject: "Elige una contraseña nueva para Caballos",
     preview: "El enlace vence en 30 minutos.",
     title: "Elige otra contraseña",
@@ -92,6 +95,7 @@ export function resetMessage(username: string, url: string): EmailContent {
 
 export function passwordChangedMessage(origin: string, username: string): EmailContent {
   return {
+    security: true,
     subject: "Tu contraseña de Caballos cambió",
     preview: "Si fuiste tú, no tienes que hacer nada.",
     title: "Contraseña cambiada",
@@ -105,6 +109,7 @@ export function passwordChangedMessage(origin: string, username: string): EmailC
 /** Va a la dirección anterior: es la única que puede notar un cambio ajeno. */
 export function emailChangedMessage(origin: string, username: string): EmailContent {
   return {
+    security: true,
     subject: "Tu cuenta de Caballos cambió de correo",
     preview: "Este correo ya no sirve para recuperarla.",
     title: "Cambió tu correo",
@@ -117,12 +122,26 @@ export function emailChangedMessage(origin: string, username: string): EmailCont
 
 export function googleLinkedMessage(origin: string, username: string): EmailContent {
   return {
+    security: true,
     subject: "Conectaste Google a tu cuenta de Caballos",
     preview: "Ya puedes entrar con Google.",
     title: "Google conectado",
     lines: ["Desde ahora también puedes entrar con tu cuenta de Google."],
     facts: [["Jinete", username], ["Cuándo", when()]],
     action: { label: "Ir a Caballos", url: origin },
-    note: NOT_ME_DONE,
+    note: "Si no fuiste tú, entra a «Mi ficha», desconecta Google y cambia tu contraseña cuanto antes.",
+  };
+}
+
+export function googleUnlinkedMessage(origin: string, username: string): EmailContent {
+  return {
+    security: true,
+    subject: "Desconectaste Google de tu cuenta de Caballos",
+    preview: "Desde ahora entras con tu usuario y contraseña.",
+    title: "Google desconectado",
+    lines: ["Desde ahora entras con tu usuario y contraseña. Se cerró la sesión en los demás dispositivos."],
+    facts: [["Jinete", username], ["Cuándo", when()]],
+    action: { label: "Ir a Caballos", url: origin },
+    note: "Si no fuiste tú, entra a Caballos y usa «Olvidé mi contraseña» con este correo cuanto antes.",
   };
 }

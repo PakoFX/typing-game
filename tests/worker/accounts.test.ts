@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { DAILY_MAX, DAILY_ROUTINE_MAX, mailDayKey } from "../../src/worker/lib/mail-quota";
 import { env, one, ORIGIN, worker } from "./helpers";
 
 interface Mail { to: string[]; subject: string; text: string; html: string }
@@ -6,7 +7,9 @@ let mails: Mail[];
 let google: Record<string, unknown> | null;
 let tokenRequest: URLSearchParams;
 
-beforeEach(() => {
+beforeEach(async () => {
+  // La base dura todo el archivo: el tope diario empieza de cero en cada prueba.
+  await env.DB.prepare("DELETE FROM auth_throttle WHERE key LIKE 'maildia:%'").run();
   Object.assign(env, {
     SERVICES_BASE: "https://servicios.test", GOOGLE_CLIENT_ID: "cliente", GOOGLE_CLIENT_SECRET: "secreto",
     RESEND_API_KEY: "llave", EMAIL_FROM: "Caballos <no-responder@juego.test>",
@@ -140,21 +143,22 @@ describe("recuperar la contraseña", () => {
   });
 });
 
-describe("Google", () => {
-  async function flow(sub: string, email: string | null, opts: { cookie?: string; link?: boolean; claims?: object; state?: string } = {}) {
-    const start = await post("google", { link: opts.link, password: PASSWORD }, opts.cookie);
-    expect(start.status).toBe(200);
-    const q = new URL(((await start.json()) as { url: string }).url).searchParams;
-    google = {
-      iss: "https://accounts.google.com", aud: "cliente", exp: Date.now() / 1000 + 600, nonce: q.get("nonce"),
-      sub, email, email_verified: email !== null, ...opts.claims,
-    };
-    const jar = [...cookies(start), opts.cookie].filter(Boolean).join("; ");
-    const res = await get(`google/callback?code=c&state=${opts.state ?? q.get("state")}`, jar);
-    expect(res.status).toBe(302);
-    return { outcome: res.headers.get("location")!.split("=")[1], jar: cookies(res).join("; "), start, q };
-  }
+/** Ida y vuelta completa a un Google simulado. */
+async function flow(sub: string, email: string | null, opts: { cookie?: string; link?: boolean; claims?: object; state?: string } = {}) {
+  const start = await post("google", { link: opts.link, password: PASSWORD }, opts.cookie);
+  expect(start.status).toBe(200);
+  const q = new URL(((await start.json()) as { url: string }).url).searchParams;
+  google = {
+    iss: "https://accounts.google.com", aud: "cliente", exp: Date.now() / 1000 + 600, nonce: q.get("nonce"),
+    sub, email, email_verified: email !== null, ...opts.claims,
+  };
+  const jar = [...cookies(start), opts.cookie].filter(Boolean).join("; ");
+  const res = await get(`google/callback?code=c&state=${opts.state ?? q.get("state")}`, jar);
+  expect(res.status).toBe(302);
+  return { outcome: res.headers.get("location")!.split("=")[1], jar: cookies(res).join("; "), start, q };
+}
 
+describe("Google", () => {
   test("cuenta nueva: elige apodo, entra, y la siguiente vez entra directo", async () => {
     const first = await flow("g1", "nueva@gmail.com");
     expect(first.outcome).toBe("apodo");
@@ -295,5 +299,75 @@ describe("avisos por correo", () => {
     const cookie = await register("Misma", "misma@correo.mx");
     expect((await post("email", { email: "Misma@correo.mx", password: PASSWORD }, cookie)).status).toBe(400);
     expect(mails).toHaveLength(0);
+  });
+});
+
+describe("desconectar Google", () => {
+  test("sin contraseña no deja; con ella cierra las demás sesiones y avisa", async () => {
+    const { jar } = await flow("u1", "suelta@gmail.com");
+    const first = cookies(await post("google/signup", { username: "Suelta" }, jar))[0]!;
+    await until(() => mails.length === 1);
+    expect((await post("google/unlink", {}, first)).status).toBe(400);
+
+    const created = await post("password", { next: PASSWORD }, first);
+    expect(created.status).toBe(200);
+    const cookie = cookies(created)[0]!;
+    const other = (await flow("u1", "suelta@gmail.com")).jar;
+    expect(await who(other)).toBe("Suelta");
+    expect((await post("google/unlink", { password: "otra-cosa-larga" }, cookie)).status).toBe(401);
+
+    const res = await post("google/unlink", { password: PASSWORD }, cookie);
+    expect(res.status).toBe(200);
+    expect(await who(other)).toBeUndefined();
+    expect(await who(cookies(res)[0]!)).toBe("Suelta");
+    expect(await (await get("account", cookies(res)[0]!)).json())
+      .toEqual({ email: "suelta@gmail.com", google: false, hasPassword: true });
+    await until(() => mails.some((m) => m.subject === "Desconectaste Google de tu cuenta de Caballos"));
+    expect((await flow("u1", "suelta@gmail.com")).outcome).toBe("correo-en-uso");
+    expect((await post("google/unlink", { password: PASSWORD }, cookies(res)[0]!)).status).toBe(400);
+  });
+});
+
+test("dos desconexiones a la vez: gana una y su sesión sigue viva", async () => {
+  const cookie = await register("Gemela");
+  expect((await flow("u2", null, { cookie, link: true })).outcome).toBe("conectada");
+  const both = await Promise.all([1, 2].map(() => post("google/unlink", { password: PASSWORD }, cookie)));
+  const won = both.filter((r) => r.status === 200);
+  expect(won).toHaveLength(1);
+  expect(await who(cookies(won[0]!)[0]!)).toBe("Gemela");
+});
+
+describe("tope diario de correos", () => {
+  const spent = (n: number) => env.DB.prepare(
+    "INSERT OR REPLACE INTO auth_throttle (key, fails, window_start) VALUES (?, ?, ?)",
+  ).bind(mailDayKey(), n, Date.now()).run();
+
+  test("lo rutinario se detiene antes y lo de seguridad usa la reserva", async () => {
+    const cookie = await register("Tope", "tope@correo.mx");
+    await spent(DAILY_ROUTINE_MAX);
+    expect((await post("email", { email: "tope2@correo.mx", password: PASSWORD }, cookie)).status).toBe(503);
+    expect(mails).toHaveLength(0);
+    expect((await post("recover", { email: "tope@correo.mx" })).status).toBe(200);
+    await until(() => mails.length === 1);
+
+    await spent(DAILY_MAX);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const link = tokenIn(mails[0]!);
+    expect((await post("recover", { email: "tope@correo.mx" })).status).toBe(200);
+    expect((await post("recover", { email: "nadie@correo.mx" })).status).toBe(200);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(mails).toHaveLength(1);
+    // El enlace que sí llegó sigue sirviendo.
+    expect((await post("reset", { token: link, password: "otra-clave-bien-larga" })).status).toBe(200);
+  });
+
+  test("una ráfaga no se pasa, y sin cupo el alta se hace igual", async () => {
+    await spent(DAILY_ROUTINE_MAX - 1);
+    const res = await Promise.all(["Uno1", "Dos2", "Tres3"].map((username) =>
+      post("register", { username, password: PASSWORD, email: `${username.toLowerCase()}@correo.mx` })));
+    expect(res.map((r) => r.status)).toEqual([200, 200, 200]);
+    await until(() => mails.length === 1);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(mails).toHaveLength(1);
   });
 });

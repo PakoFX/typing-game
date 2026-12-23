@@ -123,7 +123,7 @@ function Recover({ onBack }: { onBack: () => void }) {
       <div className="card-title"><h2>Recuperar cuenta</h2></div>
       {sent ? (
         <p role="status">
-          Si ese correo está ligado a una cuenta, te llegará un enlace que vence en 30 minutos. Revisa también el correo no deseado.
+          Si ese correo está ligado a una cuenta, te llegará un enlace que vence en 30 minutos. Revisa también el correo no deseado; si no llega, intenta mañana.
         </p>
       ) : (
         <form onSubmit={submit}>
