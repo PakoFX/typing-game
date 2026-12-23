@@ -4,6 +4,8 @@
   "main": "src/worker/index.ts",
   "compatibility_date": "2025-08-01",
   "compatibility_flags": ["nodejs_compat"],
+  // El dominio raíz (pakofx.online) es de catastro; el juego vive en su subdominio.
+  "routes": [{ "pattern": "caballos.pakofx.online", "custom_domain": true }],
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
@@ -31,7 +33,7 @@
   "d1_databases": [
     {
       "database_name": "paco_fx_typing",
-      "database_id": "432655cd-e22a-4a39-a640-156d175007dc",
+      "database_id": "32e2b870-9825-4f73-9cc4-05ab65315f48",
       "binding": "DB",
       "migrations_dir": "db/migrations",
     },
