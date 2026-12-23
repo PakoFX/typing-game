@@ -23,21 +23,27 @@
 
 | Modo | Cómo funciona |
 | --- | --- |
-| Sala privada | De 1 a 6 personas con un código o un enlace de invitación. Se puede jugar como invitado, sin cuenta |
+| Sala privada | De 1 a 6 personas con un código o un enlace de invitación. Se puede jugar como invitado, sin cuenta, y completar la sala con bots de cuatro niveles |
 | Ranked | Empareja a partir de 3 personas, o de 2 si la espera pasa de 45 segundos. Requiere cuenta. Las rondas empiezan solas |
-| Contrarreloj | Una persona contra la grabación de su mejor marca en esa frase |
+| Reto del día | La misma frase para todos, nueva cada medianoche del centro de México. Cuenta el mejor intento |
+| Contrarreloj | Una persona contra la grabación de su mejor marca en esa frase, o contra la de otra persona mediante un enlace |
+| Práctica | Frases elegidas según las teclas que más falla cada cuenta |
+| Grada | Un enlace permite ver una sala en vivo sin ocupar lugar |
 
 **Reglas de la carrera**
 
 - Quien organiza la sala elige rondas (1, 3 o 5), idioma, categoría, dificultad, límite de tiempo y variante: normal, muerte súbita o por vidas.
 - Tres errores en la misma palabra provocan un tropiezo: un segundo sin poder teclear.
 - Cada ronda reparte 25, 18, 15, 12, 10 y 8 puntos según el orden de llegada. Quien no termina no suma.
+- En las salas privadas se pueden activar los poderes: cuatro palabras seguidas sin error dan uno. El lodo frena a un rival y el escudo lo detiene. Ninguno adelanta posiciones.
+- Al terminar, quien organiza puede pedir la revancha sin rehacer la sala.
 - Quien pierde la conexión tiene 15 segundos para volver a la carrera con su avance.
 
 **Cuentas y clasificaciones**
 
 - Perfil con historial, promedio de palabras por minuto, precisión, victorias y podios.
 - Tablas de mejor marca, del día, de victorias y de ranked. Solo entran tiempos medidos por el servidor; los del contrarreloj son privados.
+- Establo con monturas y sombreros que se ganan jugando. Son solo adorno. Vencer a los bots no cuenta como victoria.
 - Rating Elo por temporadas de 30 días, con 10 partidas de colocación. Al cambiar de temporada se conserva la mitad de la distancia a 1200.
 
 ### Capturas
