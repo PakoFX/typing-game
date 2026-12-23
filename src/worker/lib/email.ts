@@ -1,30 +1,16 @@
 import type { Env } from "../index";
+import type { EmailContent } from "./email-messages";
+import { renderEmail } from "./email-template";
 
 export const emailEnabled = (env: Env) => Boolean(env.RESEND_API_KEY && env.EMAIL_FROM);
 
-interface Message {
-  to: string;
-  subject: string;
-  /** Texto propio, sin nada escrito por la persona salvo su usuario, que no admite HTML. */
-  lines: string[];
-  action: { label: string; url: string };
-}
-
 /** Manda un correo con Resend. Lanza si no lo acepta. */
-export async function sendEmail(env: Env, { to, subject, lines, action }: Message): Promise<void> {
+export async function sendEmail(env: Env, to: string, content: EmailContent): Promise<void> {
   const res = await fetch(`${env.SERVICES_BASE ?? "https://api.resend.com"}/emails`, {
     method: "POST",
     headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, "content-type": "application/json" },
     body: JSON.stringify({
-      from: env.EMAIL_FROM,
-      to: [to],
-      subject,
-      text: [...lines, `${action.label}: ${action.url}`, IGNORE].join("\n\n"),
-      html: `<div style="font-family:sans-serif;font-size:16px;line-height:1.5;color:#10201a;max-width:480px">
-${lines.map((line) => `<p>${line}</p>`).join("\n")}
-<p><a href="${action.url}" style="display:inline-block;padding:12px 20px;background:#ffb43c;color:#10201a;font-weight:bold;text-decoration:none">${action.label}</a></p>
-<p style="color:#5b6b63;font-size:14px">${IGNORE}</p>
-</div>`,
+      from: env.EMAIL_FROM, to: [to], subject: content.subject, ...renderEmail(env.APP_ORIGIN, content),
     }),
     signal: AbortSignal.timeout(8000),
   });
@@ -32,4 +18,23 @@ ${lines.map((line) => `<p>${line}</p>`).join("\n")}
   if (!res.ok) throw new Error(`Resend respondió ${res.status}`);
 }
 
-const IGNORE = "Si no lo pediste, ignora este mensaje: no cambia nada.";
+/**
+ * Aviso de algo que ya pasó. Va aparte de la respuesta y su fallo solo se
+ * registra: el cambio está hecho con o sin correo.
+ */
+export function notify(env: Env, ctx: ExecutionContext, to: string | null | undefined, content: EmailContent) {
+  if (to) inBackground(env, ctx, async () => sendEmail(env, to, content));
+}
+
+/** Igual, al correo que tenga la cuenta. Buscarlo tampoco puede tirar la respuesta. */
+export function notifyUser(env: Env, ctx: ExecutionContext, userId: string, content: EmailContent) {
+  inBackground(env, ctx, async () => {
+    const row = await env.DB.prepare("SELECT email FROM users WHERE id = ?")
+      .bind(userId).first<{ email: string | null }>();
+    if (row?.email) await sendEmail(env, row.email, content);
+  });
+}
+
+function inBackground(env: Env, ctx: ExecutionContext, task: () => Promise<void>) {
+  if (emailEnabled(env)) ctx.waitUntil(task().catch((err) => console.error("aviso por correo", err)));
+}

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { env, one, ORIGIN, worker } from "./helpers";
 
-interface Mail { to: string[]; subject: string; text: string }
+interface Mail { to: string[]; subject: string; text: string; html: string }
 let mails: Mail[];
 let google: Record<string, unknown> | null;
 let tokenRequest: URLSearchParams;
@@ -165,6 +165,8 @@ describe("Google", () => {
     const res = await post("google/signup", { username: "Relámpago" }, first.jar);
     expect(res.status).toBe(200);
     expect((await post("google/signup", { username: "Otro" }, first.jar)).status).toBe(400);
+    await until(() => mails.length === 1);
+    expect(mails[0]).toMatchObject({ to: ["nueva@gmail.com"], subject: "Te damos la bienvenida a Caballos, Relámpago" });
     const cookie = cookies(res)[0]!;
     expect(await (await get("account", cookie)).json()).toEqual({ email: "nueva@gmail.com", google: true, hasPassword: false });
 
@@ -185,10 +187,13 @@ describe("Google", () => {
     const cookie = await register("Carla", "carla@gmail.com");
     expect((await flow("g3", "carla@gmail.com")).outcome).toBe("correo-en-uso");
     expect((await flow("g3", "carla@gmail.com", { cookie, link: true })).outcome).toBe("conectada");
+    await until(() => mails.length === 1);
+    expect(mails[0]).toMatchObject({ to: ["carla@gmail.com"], subject: "Conectaste Google a tu cuenta de Caballos" });
     expect(await who((await flow("g3", "carla@gmail.com")).jar)).toBe("Carla");
 
     const other = await register("Dario");
     expect((await flow("g3", "carla@gmail.com", { cookie: other, link: true })).outcome).toBe("google-en-uso");
+    expect(mails).toHaveLength(1);
   });
 
   test("conectar pide la contraseña, y sin ella hace falta una sesión reciente", async () => {
@@ -238,4 +243,57 @@ test("sin llaves, la página no ofrece nada de esto y el registro ignora el corr
   expect((await post("recover", { email: "a@b.mx" })).status).toBe(503);
   expect((await post("register", { username: "Simple", password: PASSWORD, email: "a@b.mx" })).status).toBe(200);
   expect(mails).toHaveLength(0);
+});
+
+describe("avisos por correo", () => {
+  test("bienvenida al registrarse, con el enlace para confirmar", async () => {
+    await post("register", { username: "Nueva", password: PASSWORD, email: "nueva@correo.mx" });
+    await until(() => mails.length === 1);
+    expect(mails[0]!.subject).toBe("Te damos la bienvenida a Caballos, Nueva");
+    const link = `${env.APP_ORIGIN}/#confirmar=${tokenIn(mails[0]!)}`;
+    expect(mails[0]!.html).toContain(`href="${link}"`);
+    expect(mails[0]!.html).toContain("Reto del día");
+  });
+
+  test("avisa de la contraseña nueva, al cambiarla y al recuperarla", async () => {
+    const cookie = await register("Aviso", "aviso@correo.mx");
+    expect((await post("password", { current: PASSWORD, next: "otra-clave-bien-larga" }, cookie)).status).toBe(200);
+    await until(() => mails.length === 1);
+    expect(mails.pop()).toMatchObject({ to: ["aviso@correo.mx"], subject: "Tu contraseña de Caballos cambió" });
+
+    await post("recover", { email: "aviso@correo.mx" });
+    await until(() => mails.length === 1);
+    await post("reset", { token: tokenIn(mails.pop()!), password: "tercera-clave-larga" });
+    await until(() => mails.length === 1);
+    expect(mails[0]!.subject).toBe("Tu contraseña de Caballos cambió");
+  });
+
+  test("al cambiar de correo se avisa a la dirección anterior, sin decir la nueva", async () => {
+    const cookie = await register("Mudanza", "viejo@correo.mx");
+    await post("email", { email: "nuevo@correo.mx", password: PASSWORD }, cookie);
+    await post("email/confirm", { token: tokenIn(mails.pop()!) });
+    await until(() => mails.length === 1);
+    expect(mails[0]!.to).toEqual(["viejo@correo.mx"]);
+    expect(mails[0]!.html + mails[0]!.text).not.toContain("nuevo@correo.mx");
+  });
+
+  test("sin correo en la cuenta no se manda nada, y si Resend falla el cambio queda hecho", async () => {
+    const plain = await register("Callada");
+    await post("password", { current: PASSWORD, next: "otra-clave-bien-larga" }, plain);
+    const cookie = await register("Caida", "caida@correo.mx");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const send = vi.fn(async () => new Response("", { status: 500 }));
+    vi.stubGlobal("fetch", send);
+    const res = await post("password", { current: PASSWORD, next: "otra-clave-bien-larga" }, cookie);
+    expect(res.status).toBe(200);
+    expect(await who(cookies(res)[0]!)).toBe("Caida");
+    await until(() => send.mock.calls.length === 1);
+    expect(mails).toHaveLength(0);
+  });
+
+  test("pedir el correo que ya se tiene no manda nada", async () => {
+    const cookie = await register("Misma", "misma@correo.mx");
+    expect((await post("email", { email: "Misma@correo.mx", password: PASSWORD }, cookie)).status).toBe(400);
+    expect(mails).toHaveLength(0);
+  });
 });

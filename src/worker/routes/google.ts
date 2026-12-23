@@ -1,6 +1,8 @@
 import { validateUsername } from "../../shared/auth-validate";
 import type { Env } from "../index";
 import { buildCookie, clearCookie, fail, hostCookie, isSecure, json, readBody, readCookie } from "../lib/http";
+import { notify, notifyUser } from "../lib/email";
+import { googleLinkedMessage, welcomeEmail } from "../lib/email-messages";
 import { track } from "../lib/metrics";
 import { confirmIdentity } from "./auth";
 import { createSession, type SessionUser } from "../lib/session";
@@ -57,7 +59,7 @@ export async function googleStart(request: Request, env: Env, user: SessionUser 
 }
 
 /** GET /api/auth/google/callback — Google manda aquí a la persona. */
-export async function googleCallback(request: Request, env: Env, user: SessionUser | null) {
+export async function googleCallback(request: Request, env: Env, ctx: ExecutionContext, user: SessionUser | null) {
   const back = (outcome: Outcome, ...cookies: string[]) => {
     const headers = new Headers({ location: `/?cuenta=${outcome}`, "cache-control": "no-store" });
     for (const cookie of [clearCookie(hostCookie(request, FLOW), isSecure(request)), ...cookies]) {
@@ -76,7 +78,11 @@ export async function googleCallback(request: Request, env: Env, user: SessionUs
 
   if (linkTo) {
     if (user?.id !== linkTo) return back("error");
-    return back(await linkAccount(env, linkTo, identity));
+    const outcome = await linkAccount(env, linkTo, identity);
+    if (outcome === "conectada") {
+      notifyUser(env, ctx, linkTo, googleLinkedMessage(env.APP_ORIGIN, user.username));
+    }
+    return back(outcome);
   }
 
   const row = await env.DB.prepare("SELECT id, password_hash, banned_until FROM users WHERE google_sub = ?")
@@ -101,7 +107,7 @@ export async function googleCallback(request: Request, env: Env, user: SessionUs
 }
 
 /** POST /api/auth/google/signup — termina el alta con el apodo elegido. */
-export async function googleSignup(request: Request, env: Env) {
+export async function googleSignup(request: Request, env: Env, ctx: ExecutionContext) {
   const token = await findToken(env, "google", readCookie(request, hostCookie(request, SIGNUP)));
   if (!token) return fail(400, "El registro venció. Vuelve a entrar con Google.");
   const { username, ref } = await readBody(request);
@@ -121,6 +127,7 @@ export async function googleSignup(request: Request, env: Env) {
   if (!created) return fail(409, "Ese nombre de usuario ya está en uso.");
 
   await env.DB.prepare("DELETE FROM auth_tokens WHERE id = ?").bind(token.id).run();
+  notify(env, ctx, token.email, welcomeEmail(env.APP_ORIGIN, created.username, null));
   const headers = new Headers();
   headers.append("set-cookie", (await createSession(env, request, created.id, created.hash))!);
   headers.append("set-cookie", clearCookie(hostCookie(request, SIGNUP), isSecure(request)));

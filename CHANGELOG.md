@@ -2,6 +2,12 @@
 
 La versión vigente aparece al pie de la página y sale de `package.json`. El primer número cambia con una reescritura, el segundo con funciones nuevas y el tercero con correcciones.
 
+## 1.4.0
+
+- Correos con diseño propio.
+- Bienvenida al crear la cuenta, con Google o con correo.
+- Aviso por correo cuando cambia la contraseña, cambia el correo o se conecta Google.
+
 ## 1.3.0
 
 - Entrada con Google y recuperación de la contraseña por correo.

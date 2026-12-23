@@ -111,15 +111,15 @@ export default {
         case "POST /api/auth/recover":
           return await requestReset(request, env, ctx);
         case "POST /api/auth/reset":
-          return await resetPassword(request, env);
+          return await resetPassword(request, env, ctx);
         case "POST /api/auth/email/confirm":
-          return await confirmEmail(request, env);
+          return await confirmEmail(request, env, ctx);
         case "POST /api/auth/google":
           return await googleStart(request, env, await getSessionUser(env, request, ctx));
         case "GET /api/auth/google/callback":
-          return await googleCallback(request, env, await getSessionUser(env, request, ctx));
+          return await googleCallback(request, env, ctx, await getSessionUser(env, request, ctx));
         case "POST /api/auth/google/signup":
-          return await googleSignup(request, env);
+          return await googleSignup(request, env, ctx);
 
         case "GET /api/auth/account":
         case "POST /api/auth/email":
@@ -130,7 +130,7 @@ export default {
           if (route === "GET /api/auth/account") return await getAccount(env, user);
           if (route === "POST /api/auth/email") return await setEmail(request, env, user);
           if (route === "POST /api/auth/delete") return await deleteAccount(request, env, user);
-          return await changePassword(request, env, user);
+          return await changePassword(request, env, ctx, user);
         }
 
         default:

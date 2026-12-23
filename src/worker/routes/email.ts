@@ -1,6 +1,9 @@
 import { normalizeEmail, validateEmail, validatePassword } from "../../shared/auth-validate";
 import type { Env } from "../index";
-import { emailEnabled, sendEmail } from "../lib/email";
+import { emailEnabled, notify, sendEmail } from "../lib/email";
+import {
+  confirmEmailMessage, emailChangedMessage, emailInUseMessage, passwordChangedMessage, resetMessage, welcomeEmail,
+} from "../lib/email-messages";
 import { fail, json, readBody, sha256Hex } from "../lib/http";
 import { hashPassword } from "../lib/password";
 import { prepareSession, type SessionUser } from "../lib/session";
@@ -21,35 +24,28 @@ async function mailThrottled(request: Request, env: Env, email: string): Promise
 }
 
 /** Manda el enlace de confirmación. El correo no queda en la cuenta hasta que se abra. */
-async function sendConfirmation(env: Env, user: { id: string; username: string }, email: string) {
+async function sendConfirmation(
+  env: Env, user: { id: string; username: string }, email: string, isNew = false,
+) {
   const owner = await env.DB.prepare("SELECT id FROM users WHERE email = ?").bind(email).first<{ id: string }>();
-  if (owner) {
-    // Se le avisa al buzón y no a quien lo pide: así no se revela que ya tiene cuenta.
-    return sendEmail(env, {
-      to: email,
-      subject: "Este correo ya tiene cuenta en Caballos",
-      lines: ["Alguien quiso usar este correo en otra cuenta de Caballos, pero ya está ligado a una."],
-      action: { label: "Abrir Caballos", url: env.APP_ORIGIN },
-    });
-  }
-  const token = await issueToken(env, "confirm", { userId: user.id, email });
-  return sendEmail(env, {
-    to: email,
-    subject: "Confirma tu correo en Caballos",
-    lines: [`Confirma este correo para poder recuperar la cuenta ${user.username}.`, "El enlace vence en 24 horas."],
-    action: { label: "Confirmar correo", url: `${env.APP_ORIGIN}/#confirmar=${token}` },
-  });
+  // Se le avisa al buzón y no a quien lo pide: así no se revela que ya tiene cuenta.
+  if (owner) return sendEmail(env, email, emailInUseMessage(env.APP_ORIGIN));
+
+  const url = `${env.APP_ORIGIN}/#confirmar=${await issueToken(env, "confirm", { userId: user.id, email })}`;
+  return sendEmail(env, email, isNew
+    ? welcomeEmail(env.APP_ORIGIN, user.username, url)
+    : confirmEmailMessage(user.username, url));
 }
 
-/** Correo opcional del registro. Un fallo aquí no tira el alta: se reintenta desde la ficha. */
+/** Bienvenida, si dio correo al registrarse. Un fallo aquí no tira el alta: se reintenta desde la ficha. */
 export async function confirmOnRegister(
   request: Request, env: Env, user: { id: string; username: string }, email: string,
 ) {
   try {
     if (await mailThrottled(request, env, email)) return;
-    await sendConfirmation(env, user, email);
+    await sendConfirmation(env, user, email, true);
   } catch (err) {
-    console.error("correo de confirmación", err);
+    console.error("correo de bienvenida", err);
   }
 }
 
@@ -65,6 +61,9 @@ export async function setEmail(request: Request, env: Env, user: SessionUser) {
   if (proof instanceof Response) return proof;
 
   const email = normalizeEmail(body.email as string);
+  if (await env.DB.prepare("SELECT 1 FROM users WHERE id = ? AND email = ?").bind(user.id, email).first()) {
+    return fail(400, "Ese ya es el correo de tu cuenta.");
+  }
   const throttled = await mailThrottled(request, env, email);
   if (throttled) return throttled;
   try {
@@ -77,11 +76,14 @@ export async function setEmail(request: Request, env: Env, user: SessionUser) {
 }
 
 /** POST /api/auth/email/confirm — lo llama el botón de la página, no el enlace. */
-export async function confirmEmail(request: Request, env: Env) {
+export async function confirmEmail(request: Request, env: Env, ctx: ExecutionContext) {
   const token = await findToken(env, "confirm", (await readBody(request)).token);
   if (!token) return fail(400, EXPIRED);
+  let before: { username: string; email: string | null } | undefined;
   try {
-    const [updated] = await env.DB.batch([
+    // El correo anterior se lee en la misma transacción: es a quien hay que avisar.
+    const [previous, updated] = await env.DB.batch<{ username: string; email: string | null }>([
+      env.DB.prepare("SELECT username, email FROM users WHERE id = ?").bind(token.user_id),
       env.DB.prepare(
         `UPDATE users SET email = ?1 WHERE id = ?2 AND deleted_at IS NULL
             AND EXISTS (SELECT 1 FROM auth_tokens WHERE id = ?3)`,
@@ -92,9 +94,13 @@ export async function confirmEmail(request: Request, env: Env) {
       ).bind(token.user_id, token.email),
     ]);
     if (!updated!.meta.changes) return fail(400, EXPIRED);
+    before = previous!.results[0];
   } catch (err) {
     if (isUniqueError(err)) return fail(409, "Ese correo ya está ligado a otra cuenta.");
     throw err;
+  }
+  if (before && before.email !== token.email) {
+    notify(env, ctx, before.email, emailChangedMessage(env.APP_ORIGIN, before.username));
   }
   return json({ ok: true });
 }
@@ -114,21 +120,13 @@ export async function requestReset(request: Request, env: Env, ctx: ExecutionCon
       .bind(email).first<{ id: string; username: string }>();
     if (!user) return;
     const token = await issueToken(env, "reset", { userId: user.id, email });
-    await sendEmail(env, {
-      to: email,
-      subject: "Cambia tu contraseña de Caballos",
-      lines: [
-        `Pediste una contraseña nueva para la cuenta ${user.username}.`,
-        "El enlace sirve una sola vez y vence en 30 minutos.",
-      ],
-      action: { label: "Elegir contraseña", url: `${env.APP_ORIGIN}/#restablecer=${token}` },
-    });
+    await sendEmail(env, email, resetMessage(user.username, `${env.APP_ORIGIN}/#restablecer=${token}`));
   })().catch((err) => console.error("correo de recuperación", err)));
   return json({ ok: true });
 }
 
 /** POST /api/auth/reset — contraseña nueva con el enlace del correo. */
-export async function resetPassword(request: Request, env: Env) {
+export async function resetPassword(request: Request, env: Env, ctx: ExecutionContext) {
   const body = await readBody(request);
   const token = await findToken(env, "reset", body.token);
   const user = token && await env.DB.prepare(
@@ -157,5 +155,6 @@ export async function resetPassword(request: Request, env: Env) {
   ]);
   if (!updated!.meta.changes) return fail(400, EXPIRED);
   await clearThrottle(env, `u:${user.username_norm}`);
+  notify(env, ctx, token.email, passwordChangedMessage(env.APP_ORIGIN, user.username));
   return json({ ok: true }, { headers: { "set-cookie": session.cookie } });
 }

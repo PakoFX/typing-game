@@ -11,7 +11,7 @@ const PORT = 8799;
 const codes = new Map<string, { email: string; nonce: string; aud: string; challenge: string }>();
 const inbox: { to: string[]; subject: string; html: string; text: string }[] = [];
 const page = (body: string) =>
-  new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><body style="font-family:sans-serif;max-width:520px;margin:30px auto;padding:0 16px">${body}`, {
+  new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><body style="font-family:sans-serif;max-width:640px;margin:30px auto;padding:0 16px">${body}`, {
     headers: { "content-type": "text/html" },
   });
 const b64 = (value: string | ArrayBuffer) => Buffer.from(value as string).toString("base64url");
@@ -56,7 +56,7 @@ Bun.serve({
     }
     if (url.pathname === "/inbox.json") return Response.json(inbox);
     return page(`<h1>Buzón de prueba</h1>${inbox.map((m) =>
-      `<article style="border:1px solid #ccc;padding:12px;margin:12px 0"><b>${Bun.escapeHTML(m.subject)}</b><br>Para: ${Bun.escapeHTML(m.to.join(", "))}${m.html}</article>`,
+      `<article style="border:1px solid #ccc;padding:12px;margin:12px 0"><b>${Bun.escapeHTML(m.subject)}</b><br>Para: ${Bun.escapeHTML(m.to.join(", "))}<iframe sandbox="allow-popups allow-popups-to-escape-sandbox" srcdoc="${Bun.escapeHTML(`<base target="_blank">${m.html}`)}" style="width:100%;height:760px;border:0"></iframe></article>`,
     ).join("") || "<p>Vacío.</p>"}`);
   },
 });

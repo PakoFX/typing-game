@@ -2,7 +2,8 @@ import {
   normalizeEmail, normalizeUsername, validateEmail, validatePassword, validateUsername,
 } from "../../shared/auth-validate";
 import type { Env } from "../index";
-import { emailEnabled } from "../lib/email";
+import { emailEnabled, notifyUser } from "../lib/email";
+import { passwordChangedMessage } from "../lib/email-messages";
 import { fail, json, readBody } from "../lib/http";
 import { dummyVerify, hashPassword, verifyPassword, PBKDF2_ITERATIONS } from "../lib/password";
 import {
@@ -209,7 +210,7 @@ export async function confirmIdentity(
   return fail(401, "La contraseña actual no es correcta.");
 }
 
-export async function changePassword(request: Request, env: Env, user: SessionUser) {
+export async function changePassword(request: Request, env: Env, ctx: ExecutionContext, user: SessionUser) {
   const body = await readBody(request);
   const check = validatePassword(body.next, user.username);
   if (!check.ok) return fail(400, check.error);
@@ -234,5 +235,6 @@ export async function changePassword(request: Request, env: Env, user: SessionUs
   ]);
   if (!updated!.meta.changes) return fail(409, "La contraseña cambió mientras tanto. Vuelve a entrar.");
 
+  notifyUser(env, ctx, user.id, passwordChangedMessage(env.APP_ORIGIN, user.username));
   return json({ ok: true }, { headers: { "set-cookie": session.cookie } });
 }
