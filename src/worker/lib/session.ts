@@ -25,16 +25,17 @@ function newToken(): string {
     .replace(/=+$/, "");
 }
 
-export async function createSession(
+/** Prepara una sesión sin escribirla, para poder meterla en un batch con otros cambios. */
+export async function prepareSession(
   env: Env,
   request: Request,
   userId: string,
-): Promise<{ token: string; cookie: string }> {
+): Promise<{ insert: D1PreparedStatement; cookie: string }> {
   const token = newToken();
   const now = Date.now();
   const ua = request.headers.get("user-agent") ?? "";
 
-  await env.DB.prepare(
+  const insert = env.DB.prepare(
     `INSERT INTO sessions (id, user_id, created_at, expires_at, last_used_at, ua_hash, ip_cc)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
   )
@@ -46,16 +47,31 @@ export async function createSession(
       now,
       (await sha256Hex(ua)).slice(0, 16),
       (request as { cf?: { country?: string } }).cf?.country ?? null,
-    )
-    .run();
+    );
 
-  return {
-    token,
-    cookie: buildCookie(SESSION_COOKIE, token, {
-      maxAge: Math.floor(SESSION_TTL_MS / 1000),
-      secure: isSecure(request),
-    }),
-  };
+  return { insert, cookie: sessionCookie(request, token) };
+}
+
+export async function createSession(env: Env, request: Request, userId: string): Promise<string> {
+  const { insert, cookie } = await prepareSession(env, request, userId);
+  await insert.run();
+  return cookie;
+}
+
+function sessionCookie(request: Request, token: string): string {
+  return buildCookie(SESSION_COOKIE, token, {
+    maxAge: Math.floor(SESSION_TTL_MS / 1000),
+    secure: isSecure(request),
+  });
+}
+
+/**
+ * La sesión se renueva en D1 con el uso; la cookie tiene que alargarse a la par
+ * o el navegador la tira a los 30 días aunque se juegue a diario.
+ */
+export function renewedCookie(request: Request): string | null {
+  const token = readCookie(request, SESSION_COOKIE);
+  return token ? sessionCookie(request, token) : null;
 }
 
 /**
@@ -116,11 +132,6 @@ export async function destroySession(env: Env, request: Request): Promise<string
     await env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(await sha256Hex(token)).run();
   }
   return clearCookie(SESSION_COOKIE, isSecure(request));
-}
-
-/** Al cambiar la contraseña se tiran todas las sesiones, incluida la actual. */
-export async function destroyAllSessions(env: Env, userId: string): Promise<void> {
-  await env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId).run();
 }
 
 /**

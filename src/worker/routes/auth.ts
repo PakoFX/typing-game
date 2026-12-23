@@ -1,13 +1,14 @@
 import { normalizeUsername, validatePassword, validateUsername } from "../../shared/auth-validate";
 import { ulid } from "../../shared/ids";
 import type { Env } from "../index";
-import { fail, isSecure, json, sha256Hex } from "../lib/http";
+import { fail, json, sha256Hex } from "../lib/http";
 import { dummyVerify, hashPassword, verifyPassword, PBKDF2_ITERATIONS } from "../lib/password";
 import {
   createSession,
-  destroyAllSessions,
   destroySession,
   ensureGuestId,
+  prepareSession,
+  renewedCookie,
   type SessionUser,
 } from "../lib/session";
 import { checkThrottle, clearThrottle, recordFailure } from "../lib/throttle";
@@ -78,7 +79,7 @@ export async function register(request: Request, env: Env) {
   track(env, "user_register");
   if (referredBy) track(env, "referral_signup");
 
-  const { cookie } = await createSession(env, request, id);
+  const cookie = await createSession(env, request, id);
   return json({ user: { id, username: display, role: "user" } }, { headers: { "set-cookie": cookie } });
 }
 
@@ -140,7 +141,7 @@ export async function login(request: Request, env: Env) {
     return fail(403, "Esta cuenta está suspendida.");
   }
 
-  await clearThrottle(env, keys);
+  await clearThrottle(env, keys[0]!);
 
   // Las iteraciones se guardan por fila, así que subir el parámetro rehashea
   // solo, en el siguiente login de cada usuario.
@@ -159,7 +160,7 @@ export async function login(request: Request, env: Env) {
 
   track(env, "user_login");
 
-  const { cookie } = await createSession(env, request, row.id);
+  const cookie = await createSession(env, request, row.id);
   return json({ user: publicUser(row) }, { headers: { "set-cookie": cookie } });
 }
 
@@ -170,7 +171,13 @@ export async function logout(request: Request, env: Env) {
 
 /** Quién soy. Devuelve el usuario, o una identidad de invitado si no hay sesión. */
 export function me(request: Request, user: SessionUser | null) {
-  if (user) return json({ user: publicUser(user), guest: false });
+  if (user) {
+    const cookie = renewedCookie(request);
+    return json(
+      { user: publicUser(user), guest: false },
+      cookie ? { headers: { "set-cookie": cookie } } : undefined,
+    );
+  }
 
   const guest = ensureGuestId(request);
   return json(
@@ -186,6 +193,15 @@ export async function changePassword(request: Request, env: Env, user: SessionUs
   const check = validatePassword(body.next, user.username);
   if (!check.ok) return fail(400, check.error);
 
+  // El mismo freno que el login: con la sesión de otro no se puede ir probando.
+  const keys = await throttleKeys(request, normalizeUsername(user.username));
+  const throttle = await checkThrottle(env, keys);
+  if (throttle.locked) {
+    return fail(429, "Demasiados intentos fallidos. Prueba más tarde.", {
+      retryAfter: throttle.retryAfterSeconds,
+    });
+  }
+
   const row = await env.DB.prepare(
     "SELECT password_hash, password_salt, kdf_iterations FROM users WHERE id = ?",
   )
@@ -198,20 +214,23 @@ export async function changePassword(request: Request, env: Env, user: SessionUs
     salt: new Uint8Array(row.password_salt),
     iterations: row.kdf_iterations,
   });
-  if (!ok) return fail(401, "La contraseña actual no es correcta.");
+  if (!ok) {
+    await recordFailure(env, keys);
+    return fail(401, "La contraseña actual no es correcta.");
+  }
 
   const fresh = await hashPassword(body.next as string);
-  await env.DB.prepare(
-    "UPDATE users SET password_hash = ?, password_salt = ?, kdf_iterations = ? WHERE id = ?",
-  )
-    .bind(fresh.hash, fresh.salt, fresh.iterations, user.id)
-    .run();
+  const session = await prepareSession(env, request, user.id);
 
-  // Cambiar la contraseña invalida todo, incluida esta sesión: es el punto.
-  await destroyAllSessions(env, user.id);
+  // Cambiar la contraseña invalida toda sesión previa, incluida esta. Va en un
+  // solo batch: a medias dejaría vivas las sesiones que se querían cerrar.
+  await env.DB.batch([
+    env.DB.prepare(
+      "UPDATE users SET password_hash = ?, password_salt = ?, kdf_iterations = ? WHERE id = ?",
+    ).bind(fresh.hash, fresh.salt, fresh.iterations, user.id),
+    env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id),
+    session.insert,
+  ]);
 
-  const { cookie } = await createSession(env, request, user.id);
-  return json({ ok: true }, { headers: { "set-cookie": cookie } });
+  return json({ ok: true }, { headers: { "set-cookie": session.cookie } });
 }
-
-export const secureFlag = isSecure;

@@ -6,7 +6,13 @@ export function readCookie(request: Request, name: string): string | null {
   for (const part of header.split(";")) {
     const eq = part.indexOf("=");
     if (eq === -1) continue;
-    if (part.slice(0, eq).trim() === name) return decodeURIComponent(part.slice(eq + 1).trim());
+    if (part.slice(0, eq).trim() === name) {
+      try {
+        return decodeURIComponent(part.slice(eq + 1).trim());
+      } catch {
+        return null; // cookie corrupta: es como no traerla
+      }
+    }
   }
   return null;
 }
@@ -44,8 +50,10 @@ export const isSecure = (request: Request) => new URL(request.url).protocol === 
  * ataque real e infravalorado (te loguea en la cuenta del atacante).
  */
 export function checkOrigin(request: Request): boolean {
-  if (!["POST", "PUT", "PATCH", "DELETE"].includes(request.method)) return true;
+  return !["POST", "PUT", "PATCH", "DELETE"].includes(request.method) || isSameOrigin(request);
+}
 
+export function isSameOrigin(request: Request): boolean {
   const origin = request.headers.get("origin");
   // Sin Origin no se acepta: los navegadores lo mandan siempre en estas peticiones.
   if (!origin) return false;
