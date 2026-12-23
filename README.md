@@ -141,6 +141,7 @@ typing-game/
 │   │   └── wpm.ts          # Cálculo de WPM y precisión normalizada
 │   └── worker/             # Backend Cloudflare Worker & Durable Objects
 │       ├── do/             # RaceRoom.ts, Matchmaker.ts y persist.ts
+│       │   └── room/       # Reglas de la sala, alarmas, sockets y guardado
 │       ├── jobs/           # Tareas programadas (cron de temporadas y GC)
 │       ├── lib/            # Criptografía PBKDF2, sesiones y helpers HTTP
 │       ├── routes/         # Endpoints de Auth, Boards, Solo, Ranked
