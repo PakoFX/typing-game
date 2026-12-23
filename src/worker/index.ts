@@ -108,7 +108,7 @@ export default {
       }
     } catch (err) {
       console.error("api error", url.pathname, err);
-      return fail(500, "internal");
+      return fail(500, "Algo falló en el servidor. Intenta de nuevo.");
     }
   },
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {

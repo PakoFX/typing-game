@@ -97,7 +97,7 @@ export async function soloResult(request: Request, env: Env, user: SessionUser |
   try {
     body = (await request.json()) as SoloBody;
   } catch {
-    return fail(400, "json_no_valido");
+    return fail(400, "No se pudo leer el resultado.");
   }
 
   const phraseId = typeof body.phraseId === "string" ? body.phraseId : null;
@@ -107,25 +107,25 @@ export async function soloResult(request: Request, env: Env, user: SessionUser |
   const durationMs = Number(body.durationMs);
 
   if (!phraseId || ![charsTyped, charsTotal, errors, durationMs].every(Number.isFinite)) {
-    return fail(400, "datos_incompletos");
+    return fail(400, "Al resultado le faltan datos.");
   }
 
   const phrase = await env.DB.prepare("SELECT id, lang, difficulty, char_len, text FROM phrases WHERE id = ?")
     .bind(phraseId)
     .first<{ id: string; lang: string; difficulty: string; char_len: number; text: string }>();
-  if (!phrase) return fail(404, "frase_no_encontrada");
+  if (!phrase) return fail(404, "Esa frase ya no está disponible.");
 
   // Cotas de plausibilidad, no de seguridad.
-  if (charsTyped > phrase.char_len || charsTyped < 0) return fail(400, "progreso_imposible");
-  if (durationMs < charsTyped * 20) return fail(400, "demasiado_rapido");
-  if (durationMs > 30 * 60 * 1000) return fail(400, "demasiado_lento");
+  if (charsTyped > phrase.char_len || charsTyped < 0) return fail(400, "El resultado no cuadra con la frase.");
+  if (durationMs < charsTyped * 20) return fail(400, "Ese tiempo es demasiado rápido para guardarse.");
+  if (durationMs > 30 * 60 * 1000) return fail(400, "La carrera duró más de 30 minutos y no se guarda.");
 
   const finished = charsTyped >= phrase.char_len;
   const wpm = finished ? computeWpm(phrase.char_len, durationMs) : 0;
   const accuracy = computeAccuracy(charsTyped, errors);
 
   const ghost = finished ? readGhost(body.ghost, phrase.char_len, durationMs) : null;
-  if (ghost === "invalido") return fail(400, "fantasma_no_valido");
+  if (ghost === "invalido") return fail(400, "La grabación no cuadra con el resultado.");
 
   if (!user) return json({ saved: false, wpm, accuracy, ghostSaved: false, ghostId: null, reason: "invitado" });
 
