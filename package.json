@@ -5,8 +5,8 @@
   "scripts": {
     "dev": "bun run build:client && wrangler dev",
     "build": "bun run build:client",
-    "test": "bun test",
-    "test:workers": "node ./node_modules/vitest/vitest.mjs run",
+    "test": "bun test tests/shared tests/client",
+    "test:workers": "vitest run",
     "typecheck": "tsc --noEmit",
     "deploy": "bun run build && wrangler deploy",
     "migrate:local": "wrangler d1 migrations apply caballos --local",
@@ -15,11 +15,13 @@
     "build:client": "bun build src/client/main.tsx --outfile public/app.js --format esm --target browser --production && cp src/client/styles.css public/app.css"
   },
   "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.13.2",
     "@cloudflare/workers-types": "^5.20260830.1",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.5",
     "bun-types": "^1.4.0",
     "typescript": "^7.0.2",
+    "vitest": "^4.1.0",
     "wrangler": "^4.127.1"
   },
   "dependencies": {

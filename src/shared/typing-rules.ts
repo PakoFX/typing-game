@@ -25,7 +25,23 @@ export interface TypingConfig {
   lives: number;
 }
 
+/**
+ * La frase partida en puntos de código. Todo índice del juego cuenta ESTO, no
+ * unidades UTF-16: un emoji es una pulsación, no dos. Se recuerda la última
+ * frase porque se consulta en cada tecla.
+ */
+let lastText = "";
+let lastChars: readonly string[] = [];
+export function charsOf(text: string): readonly string[] {
+  if (text !== lastText) {
+    lastText = text;
+    lastChars = Array.from(text);
+  }
+  return lastChars;
+}
+
 export interface TypingState {
+  /** Puntos de código acertados. */
   index: number;
   errors: number;
   /** Errores dentro de la palabra actual: a los 3 se tropieza. */
@@ -92,13 +108,14 @@ export function applyEvent(
 
   if (event.code === KEY_BACKSPACE) return s; // no se puede retroceder, por diseño
 
-  const expected = config.text[s.index];
+  const chars = charsOf(config.text);
+  const expected = chars[s.index];
   if (expected === undefined) return s;
 
-  const correct = event.code >= 0 && config.text.codePointAt(s.index) === event.code;
+  const correct = event.code >= 0 && expected.codePointAt(0) === event.code;
 
   if (correct) {
-    const isWordEnd = expected === " " || s.index === config.text.length - 1;
+    const isWordEnd = expected === " " || s.index === chars.length - 1;
 
     s.index += 1;
 
@@ -111,7 +128,7 @@ export function applyEvent(
       s.mistakeInWord = false;
     }
 
-    if (s.index >= config.text.length) {
+    if (s.index >= chars.length) {
       s.done = true;
       s.outcome = "finished";
     }
@@ -158,6 +175,7 @@ export function replay(config: TypingConfig, events: readonly KeyEvent[]): Typin
 }
 
 export function progressPercent(state: TypingState, text: string): number {
-  if (text.length === 0) return 0;
-  return Math.min(100, (state.index / text.length) * 100);
+  const total = charsOf(text).length;
+  if (total === 0) return 0;
+  return Math.min(100, (state.index / total) * 100);
 }

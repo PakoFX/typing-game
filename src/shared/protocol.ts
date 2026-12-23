@@ -1,5 +1,6 @@
 import type { FinishStatus } from "./scoring";
-import type { RunState, TypingMode } from "./typing-rules";
+import { MAX_PLAYERS } from "./constants";
+import type { RunState, TypingMode, TypingState } from "./typing-rules";
 
 /**
  * Protocolo del Durable Object. Sustituye por completo al de PeerJS.
@@ -10,8 +11,12 @@ import type { RunState, TypingMode } from "./typing-rules";
  * bugs de ganador y cierra el agujero de confianza de LOSE_LIFE.
  */
 
-export const PROTOCOL_VERSION = 1;
-export const MAX_PLAYERS_PER_ROOM = 6;
+export const PROTOCOL_VERSION = 2;
+export const MAX_PLAYERS_PER_ROOM = MAX_PLAYERS;
+
+/** Códigos de cierre propios. El cliente NO reintenta la conexión ante ninguno. */
+export const CLOSE_REPLACED = 4001;
+export const CLOSE_FLOOD = 4008;
 
 // ---------------------------------------------------------------- ajustes
 
@@ -60,8 +65,12 @@ export type ClientMessage =
    * dt en ms desde el evento anterior, code >= 0 es el punto de código tecleado,
    * -1 error, -2 backspace. El servidor ya tiene la frase; no necesita los
    * caracteres reales para saber si acertaste.
+   *
+   * `epoch` es la época que dio el último `countdown`, `correction` o `welcome`;
+   * `n` numera los frames desde 1 dentro de esa época. Un hueco en `n` o una
+   * época vieja delatan que el cliente predice sobre un estado que ya no vale.
    */
-  | { t: "keys"; n: number; ev: number[] }
+  | { t: "keys"; epoch: number; n: number; ev: number[] }
   | { t: "chat"; text: string }
   | { t: "leave" };
 
@@ -98,6 +107,31 @@ export interface TickPlayer {
   done: boolean;
 }
 
+/** Lo que hace falta para pintar una ronda en curso, también al reconectarse. */
+export interface RoundView {
+  /** Instante absoluto del RELOJ DEL SERVIDOR en que se abre la salida. */
+  startAt: number;
+  text: string;
+  phraseId: string;
+  round: number;
+  totalRounds: number;
+  lives: number;
+}
+
+/** Estado oficial del jugador. Sustituye por completo a la predicción local. */
+export interface OfficialTyping {
+  epoch: number;
+  typing: TypingState;
+}
+
+export interface RoundEndView {
+  round: number;
+  results: RoundResultView[];
+  standings: StandingView[];
+  hasNextRound: boolean;
+  totalRounds: number;
+}
+
 export type ServerMessage =
   | {
       t: "welcome";
@@ -109,35 +143,26 @@ export type ServerMessage =
       players: PlayerView[];
       round: number;
       serverTime: number;
+      ranked: boolean;
+      /** Solo en countdown/running: la ronda en curso y tu estado en ella. */
+      race: (RoundView & OfficialTyping) | null;
+      /** Solo en intermission/ended: el último cierre. */
+      lastRound: RoundEndView | null;
     }
   | { t: "pong"; n: number; tc: number; ts: number }
   | { t: "players"; players: PlayerView[] }
   | { t: "settings"; settings: RoomSettings }
-  | {
-      t: "countdown";
-      /** Instante absoluto del RELOJ DEL SERVIDOR en que se abre la salida. */
-      startAt: number;
-      serverTime: number;
-      text: string;
-      phraseId: string;
-      round: number;
-      totalRounds: number;
-      lives: number;
-      settings: RoomSettings;
-    }
+  | ({ t: "countdown"; serverTime: number; epoch: number; settings: RoomSettings } & RoundView)
   | { t: "tick"; ts: number; players: TickPlayer[] }
   | { t: "finished"; slot: number; rank: number; finishMs: number; wpm: number }
-  | {
-      t: "roundEnd";
-      round: number;
-      results: RoundResultView[];
-      standings: StandingView[];
-      hasNextRound: boolean;
-      totalRounds: number;
-    }
+  | ({ t: "roundEnd" } & RoundEndView)
   | { t: "chat"; slot: number; nickname: string; color: string; text: string; ts: number }
-  /** Reconciliación: solo se manda si el servidor y la predicción divergen. */
-  | { t: "correction"; index: number; errors: number; lives: number; state: RunState }
+  /**
+   * El servidor no aplicó algo que mandaste. Adopta `typing`, tira lo pendiente
+   * y sigue con la época nueva y `n` desde 1. Lo que ya iba en vuelo con la
+   * época anterior se ignora: se calculó sobre un estado que no existió.
+   */
+  | ({ t: "correction" } & OfficialTyping)
   | { t: "error"; code: string; message: string }
   | { t: "roomClosed"; reason: string };
 
@@ -188,12 +213,13 @@ export function parseClientMessage(raw: unknown): ClientMessage | null {
       return { t: "start" };
 
     case "keys": {
-      if (typeof data.n !== "number" || !Array.isArray(data.ev)) return null;
+      if (!Number.isSafeInteger(data.n) || !Number.isSafeInteger(data.epoch)) return null;
+      if (!Array.isArray(data.ev)) return null;
       // Pares [dt, code]: longitud impar significa mensaje corrupto.
       if (data.ev.length % 2 !== 0) return null;
       if (data.ev.length > MAX_KEY_EVENTS_PER_FRAME * 2) return null;
       if (!data.ev.every((x) => typeof x === "number" && Number.isFinite(x))) return null;
-      return { t: "keys", n: data.n, ev: data.ev as number[] };
+      return { t: "keys", epoch: data.epoch as number, n: data.n as number, ev: data.ev as number[] };
     }
 
     case "chat":
