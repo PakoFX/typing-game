@@ -19,7 +19,7 @@ function idFrom(hash: string): string {
   const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"; // Crockford base32
   let out = "";
   for (let i = 0; i < 26; i++) {
-    out += ALPHABET[parseInt(hash.slice(i * 2, i * 2 + 2), 16) % 32];
+    out += ALPHABET[parseInt(hash.slice(i * 2, i * 2 + 2), 16) % 32]!;
   }
   return out;
 }
@@ -30,19 +30,23 @@ const rows: string[] = [];
 const seen = new Set<string>();
 let skipped = 0;
 
-for (const [lang, byCategory] of Object.entries(textDatabase as Record<string, any>)) {
-  for (const [oldCategory, byDifficulty] of Object.entries(byCategory as Record<string, any>)) {
+type SeedTextDatabase = Record<string, Record<string, Record<string, string[]>>>;
+const database = textDatabase as SeedTextDatabase;
+
+for (const [lang, byCategory] of Object.entries(database)) {
+  for (const [oldCategory, byDifficulty] of Object.entries(byCategory)) {
     const category = CATEGORY_RENAME[oldCategory];
     if (!category) throw new Error(`Categoría desconocida: ${oldCategory}`);
 
-    for (const [difficulty, phrases] of Object.entries(byDifficulty as Record<string, string[]>)) {
+    for (const [difficulty, phrases] of Object.entries(byDifficulty)) {
       for (const text of phrases) {
         const key = phraseKey(text);
         const hash = createHash("sha256").update(key, "utf8").digest("hex");
 
         // El índice único de D1 rechazaría el duplicado; mejor detectarlo aquí.
         if (seen.has(hash)) {
-          console.warn(`duplicado omitido [${lang}/${category}/${difficulty}]: ${text.slice(0, 50)}...`);
+          const preview = Array.from(text).slice(0, 50).join("");
+          console.warn(`duplicado omitido [${lang}/${category}/${difficulty}]: ${preview}...`);
           skipped++;
           continue;
         }
@@ -50,7 +54,7 @@ for (const [lang, byCategory] of Object.entries(textDatabase as Record<string, a
 
         rows.push(
           `  (${sqlStr(idFrom(hash))}, ${sqlStr(lang)}, ${sqlStr(category)}, ${sqlStr(difficulty)}, ` +
-            `${sqlStr(text)}, ${sqlStr(hash)}, ${text.length}, ${countWords(text)}, 'seed', 1, 0, 0, ${CREATED_AT})`,
+            `${sqlStr(text)}, ${sqlStr(hash)}, ${Array.from(text).length}, ${countWords(text)}, 'seed', 1, 0, 0, ${CREATED_AT})`,
         );
       }
     }

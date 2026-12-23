@@ -34,7 +34,7 @@ export interface GhostRun {
 // --- LEB128 sin signo -------------------------------------------------------
 
 function writeVarint(out: number[], value: number) {
-  let v = Math.max(0, Math.trunc(value));
+  let v = Math.max(0, Math.round(value));
   while (v >= 0x80) {
     out.push((v & 0x7f) | 0x80);
     v >>>= 7;
@@ -46,28 +46,46 @@ function readVarint(bytes: Uint8Array, pos: { i: number }): number {
   let result = 0;
   let shift = 0;
   for (;;) {
+    if (shift > 28) throw new Error("varint corrupto");
     if (pos.i >= bytes.length) throw new Error("fantasma truncado");
     const byte = bytes[pos.i++]!;
-    result |= (byte & 0x7f) << shift;
-    if ((byte & 0x80) === 0) return result >>> 0;
+    const part = byte & 0x7f;
+    // Un varint de 32 bits ocupa como máximo 5 bytes y el quinto solo aporta
+    // los 4 bits altos restantes.
+    if (shift === 28 && part > 0x0f) throw new Error("varint corrupto");
+    result += part * 2 ** shift;
+    if ((byte & 0x80) === 0) return result;
     shift += 7;
-    if (shift > 35) throw new Error("varint corrupto");
   }
 }
 
 // --- codificar / decodificar ------------------------------------------------
 
+const MAX_GHOST_ITEMS = 65535;
+const isNonNegativeFinite = (value: number) => Number.isFinite(value) && value >= 0;
+
 export function encodeGhost(run: GhostRun): Uint8Array {
+  if (run.charTimes.length > MAX_GHOST_ITEMS) throw new Error("demasiados tiempos de carácter");
+  if (run.errors.length > MAX_GHOST_ITEMS) throw new Error("demasiados errores");
+  if (!isNonNegativeFinite(run.durationMs)) throw new Error("duración inválida");
+
   const body: number[] = [];
 
   // Los tiempos son acumulativos; se guardan las diferencias, que caben en
-  // 1 byte para cualquier intervalo humano por debajo de 128 ms.
+  // 1 byte para cualquier intervalo humano por debajo de 128 ms. Se redondea
+  // cada tiempo absoluto (no cada delta) para que el acumulado no derive.
   let prev = 0;
-  for (const t of run.charTimes) {
-    writeVarint(body, Math.max(0, Math.round(t - prev)));
-    prev = Math.max(prev, t);
+  for (let i = 0; i < run.charTimes.length; i++) {
+    const t = run.charTimes[i]!;
+    if (!isNonNegativeFinite(t)) throw new Error("tiempo de carácter inválido");
+    if (i > 0 && t < run.charTimes[i - 1]!) throw new Error("tiempos de carácter no ordenados");
+    const rounded = Math.round(t);
+    writeVarint(body, rounded - prev);
+    prev = rounded;
   }
   for (const [index, at] of run.errors) {
+    if (!isNonNegativeFinite(index)) throw new Error("índice de error inválido");
+    if (!isNonNegativeFinite(at)) throw new Error("tiempo de error inválido");
     writeVarint(body, index);
     writeVarint(body, at);
   }
@@ -77,7 +95,7 @@ export function encodeGhost(run: GhostRun): Uint8Array {
   view.setUint8(0, GHOST_FORMAT_VERSION);
   view.setUint8(1, run.errors.length > 0 ? FLAG_HAS_ERRORS : 0);
   view.setUint16(2, run.charTimes.length, true);
-  view.setUint32(4, Math.max(0, Math.round(run.durationMs)), true);
+  view.setUint32(4, Math.round(run.durationMs), true);
   view.setUint16(8, run.errors.length, true);
   view.setUint16(10, 0, true);
   out.set(body, HEADER_BYTES);
@@ -109,6 +127,11 @@ export function decodeGhost(bytes: Uint8Array): GhostRun {
     errors.push([readVarint(bytes, pos), readVarint(bytes, pos)]);
   }
 
+  if (pos.i !== bytes.length) throw new Error("bytes sobrantes en el fantasma");
+  if (charTimes.length > 0 && durationMs + 1 < charTimes[charTimes.length - 1]!) {
+    throw new Error("duración menor que el último tiempo de carácter");
+  }
+
   return { charTimes, errors, durationMs };
 }
 
@@ -122,6 +145,7 @@ export function decodeGhost(bytes: Uint8Array): GhostRun {
  * carácter. Búsqueda binaria: charTimes está ordenado por construcción.
  */
 export function ghostCharAt(charTimes: readonly number[], tMs: number): number {
+  if (!Number.isFinite(tMs)) return 0;
   const n = charTimes.length;
   if (n === 0) return 0;
   if (tMs <= 0) return 0;

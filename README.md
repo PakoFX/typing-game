@@ -106,35 +106,51 @@ A diferencia de la mayoría de juegos de tipeo web donde el navegador calcula lo
 
 ```
 typing-game/
+├── assets/                 # Recursos de la interfaz
 ├── db/
 │   ├── migrations/         # Migraciones SQL para Cloudflare D1
 │   └── seed/               # Catálogo inicial de frases clasificadas
 ├── public/                 # Assets estáticos y bundles compilados
 ├── scripts/                # Scripts de testeo de carga, smoke tests y seeds
+│   ├── lib/
+│   │   └── client.ts       # Cliente WebSocket compartido por los smoke tests
 │   ├── generate-seed.ts    # Generación de seed SQL de frases
 │   ├── join-as.ts          # Bot CLI para unirse a una sala
 │   ├── smoke-race.ts       # Simulación de carrera completa de bots
-│   └── smoke-disconnect.ts # Test de desconexiones y abandonos
+│   ├── smoke-disconnect.ts # Test de desconexiones y abandonos
+│   └── smoke-ranked.ts     # Flujo ranked de punta a punta y Elo
 ├── src/
 │   ├── client/             # Frontend React 19
-│   │   ├── components/     # Pista (Track), Chat, Iconos, Créditos
-│   │   ├── engine/         # InputRouter, RaceSocket, TypingEngine, Audio
+│   │   ├── components/     # Pista (Track), Chat, Iconos, Créditos, Silks, SoundBar
+│   │   ├── engine/         # InputRouter, RaceSocket, TypingEngine, audio, feel, music
+│   │   ├── lib/            # Cliente HTTP (api.ts) y enlaces (links.ts)
 │   │   ├── screens/        # Home, Lobby, Race, Results, Solo, Ranked, Boards
 │   │   └── state/          # Hooks reactivos (useRoom)
 │   ├── shared/             # Lógica pura compartida (Isomórfica)
+│   │   ├── auth-validate.ts # Validación de usuarios y contraseñas
+│   │   ├── constants.ts    # Constantes compartidas del juego
 │   │   ├── elo.ts          # Algoritmo ELO y cálculo de deltas
 │   │   ├── ghost.ts        # Códec binario Varint de replays
+│   │   ├── ids.ts          # Generación de identificadores ULID
+│   │   ├── index.ts        # Reexportaciones del módulo compartido
+│   │   ├── phrase-key.ts   # Normalización y clave canónica de frases
 │   │   ├── protocol.ts     # Protocolo formal de mensajes WebSocket
 │   │   ├── scoring.ts      # Tabla de puntuación estilo F1
+│   │   ├── text-normalize.ts # Saneamiento de chat y apodos
 │   │   ├── typing-rules.ts # Máquina de estados de tecleo determinista
 │   │   └── wpm.ts          # Cálculo de WPM y precisión normalizada
 │   └── worker/             # Backend Cloudflare Worker & Durable Objects
-│       ├── do/             # RaceRoom.ts y Matchmaker.ts
+│       ├── do/             # RaceRoom.ts, Matchmaker.ts y persist.ts
 │       ├── jobs/           # Tareas programadas (cron de temporadas y GC)
 │       ├── lib/            # Criptografía PBKDF2, sesiones y helpers HTTP
-│       └── routes/         # Endpoints de Auth, Boards, Solo, Ranked
+│       ├── routes/         # Endpoints de Auth, Boards, Solo, Ranked
+│       └── index.ts        # Entry point del Worker
 ├── tests/                  # Suite de pruebas unitarias y de propiedades
+│   ├── shared/             # Reglas puras y códecs (bun test)
+│   └── worker/             # Pruebas del Worker (vitest)
 ├── TODO.md                 # Roadmap y backlog del proyecto
+├── tsconfig.json           # Configuración de TypeScript
+├── vitest.config.ts        # Configuración de Vitest para el Worker
 ├── wrangler.jsonc          # Configuración de Cloudflare Workers, DO y D1
 └── package.json
 ```
@@ -184,10 +200,12 @@ El cliente React se compilará automáticamente en `public/app.js` y Wrangler le
 
 ## 🧪 Tests y Smoke Tests
 
-Ejecutar la suite completa de más de 120 tests automatizados:
+Ejecutar las pruebas de reglas y cliente, las del servidor y la comprobación de tipos:
 
 ```bash
-bun test
+bun run test         # reglas puras y cliente
+bun run test:workers # Worker y Durable Objects
+bun run typecheck    # comprobación de tipos con tsc
 ```
 
 ### Simulación de Carreras con Bots
@@ -200,6 +218,9 @@ bun run scripts/smoke-race.ts
 
 # Probar resiliencia ante desconexiones intempestivas
 bun run scripts/smoke-disconnect.ts
+
+# Probar el flujo ranked de punta a punta
+bun run scripts/smoke-ranked.ts
 ```
 
 ---
