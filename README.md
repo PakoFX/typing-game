@@ -131,12 +131,13 @@ scripts/               Generación de frases y partidas simuladas
 
 ## Créditos
 
-- Desarrollo: Pako ([@PakoFX](https://github.com/PakoFX)).
+- Autoría y desarrollo: Pako ([@PakoFX](https://github.com/PakoFX)).
+- Coautoría: JoseSantes ([@JoseSantesDsaix](https://github.com/JoseSantesDsaix)), reescritura sobre Cloudflare con servidor autoritativo, cuentas, ranked y fantasmas.
 - Agradecimiento especial: [WanderTheWeeb](https://github.com/WanderTheWeeb).
 - Música: «Moonchild», de M72.
 
 ## Derechos
 
-**© 2026 Francisco Xavier Viveros Salmones. Todos los derechos reservados.** El repositorio es público solo para consulta: no tiene licencia de uso, así que nadie puede copiar, modificar ni reutilizar su código, documentación o diseño sin permiso escrito del autor. Detalle en [`LICENSE`](LICENSE).
+**© 2026 Francisco Xavier Viveros Salmones y JoseSantes. Todos los derechos reservados.** El repositorio es público solo para consulta: no tiene licencia de uso, así que nadie puede copiar, modificar ni reutilizar su código, documentación o diseño sin permiso escrito de sus autores. Detalle en [`LICENSE`](LICENSE).
 
 La música, las bibliotecas, las tipografías y los iconos de terceros conservan sus propios derechos y licencias.
