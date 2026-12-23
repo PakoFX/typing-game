@@ -9,8 +9,8 @@
     "test:workers": "vitest run",
     "typecheck": "tsc --noEmit",
     "deploy": "bun run build && wrangler deploy",
-    "migrate:local": "wrangler d1 migrations apply caballos --local",
-    "migrate:remote": "wrangler d1 migrations apply caballos --remote",
+    "migrate:local": "wrangler d1 migrations apply paco_fx_typing --local",
+    "migrate:remote": "wrangler d1 migrations apply paco_fx_typing --remote",
     "seed:generate": "bun run scripts/generate-seed.ts",
     "build:client": "bun build src/client/main.tsx --outfile public/app.js --format esm --target browser --production && cp src/client/styles.css public/app.css"
   },
