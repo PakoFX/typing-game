@@ -1,4 +1,5 @@
 import type { Env } from "../index";
+import { sha256Hex } from "./http";
 
 const WINDOW_MS = 15 * 60 * 1000;
 const MAX_FAILS_USER = 5;
@@ -57,11 +58,25 @@ export async function recordFailure(env: Env, keys: string[]): Promise<void> {
              WHEN fails + 1 >= ?4 THEN ?2 + MIN(?5 * (1 << MIN(fails + 1 - ?4, 10)), ?6)
              ELSE locked_until END`,
       ).bind(
-        key, now, WINDOW_MS, key.startsWith("ip:") ? MAX_FAILS_IP : MAX_FAILS_USER,
+        key, now, WINDOW_MS, /^(mail)?ip:/.test(key) ? MAX_FAILS_IP : MAX_FAILS_USER,
         BASE_LOCK_MS, MAX_LOCK_MS,
       ),
     ),
   );
+}
+
+/** Para lo que se frena por usarlo y no por fallar, como mandar correos. */
+export async function spendAttempt(env: Env, keys: string[]): Promise<ThrottleState> {
+  const before = await checkThrottle(env, keys);
+  if (before.locked) return before;
+  await recordFailure(env, keys);
+  // Se vuelve a leer: de una ráfaga simultánea solo pasan las primeras.
+  return checkThrottle(env, keys);
+}
+
+/** La IP nunca se guarda ni se compara en claro; solo su hash, como clave de cubo. */
+export async function clientIp(request: Request): Promise<string> {
+  return (await sha256Hex(request.headers.get("cf-connecting-ip") ?? "local")).slice(0, 32);
 }
 
 /**

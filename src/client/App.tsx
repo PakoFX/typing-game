@@ -8,10 +8,15 @@ import { Home } from "./screens/Home";
 import { Ranked } from "./screens/Ranked";
 import { clearGhostParam, readEntryParams } from "./lib/links";
 import type { SoloSource } from "./state/useSoloPhrase";
+import { takeAccountLink } from "./lib/account-link";
+import { AccountReturn } from "./screens/AccountReturn";
 import { Daily } from "./screens/Daily";
 import { Stable } from "./screens/Stable";
 import { Solo } from "./screens/Solo";
 import type { RoomEntry } from "./engine/RaceSocket";
+
+/** Se lee una vez, antes que los demás parámetros: puede devolver la invitación a la URL. */
+const initialLink = takeAccountLink();
 
 export type View = "home" | "boards" | "profile" | "solo" | "ranked" | "daily" | "stable";
 
@@ -22,9 +27,10 @@ export function App() {
   });
   useEffect(clearGhostParam, []);
   const [entry, setEntry] = useState<RoomEntry | null>(null);
+  const [link, setLink] = useState(initialLink);
   const home = useCallback(() => setView("home"), []);
 
-  const screen = entry ? (
+  const screen = link ? <AccountReturn link={link} onDone={() => setLink(null)} /> : entry ? (
     <RoomSession key={entry.roomCode} entry={entry} onExit={() => {
       setEntry(null);
       home();

@@ -42,6 +42,20 @@ export function validateUsername(username: unknown): Check {
   return { ok: true };
 }
 
+export const MAX_EMAIL_LENGTH = 254;
+
+export const normalizeEmail = (email: string) => email.trim().toLowerCase();
+
+/** Solo descarta lo que seguro está mal: quien decide si existe es el enlace de confirmación. */
+export function validateEmail(email: unknown): Check {
+  if (typeof email !== "string" || !email.trim()) return { ok: false, error: "Escribe tu correo." };
+  const value = normalizeEmail(email);
+  if (value.length > MAX_EMAIL_LENGTH || !/^[^\s@<>,;:"()[\]\\]+@[^\s@<>,;:"()[\]\\]+\.[a-z0-9-]{2,}$/.test(value)) {
+    return { ok: false, error: "Ese correo no parece válido." };
+  }
+  return { ok: true };
+}
+
 /**
  * Las 40 contraseñas más usadas, más las obvias en español.
  *

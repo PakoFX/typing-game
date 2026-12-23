@@ -1,4 +1,5 @@
 import useSWR from "swr";
+import { AccountSettings } from "../components/AccountSettings";
 import { PracticePanel } from "../components/PracticePanel";
 import type { SoloPhrase } from "../state/useSoloPhrase";
 import { Retry } from "../components/Retry";
@@ -38,7 +39,12 @@ export function Profile({ onBack, onPractice }: {
     <div className="profile">
       {error ? <Retry error={error} retry={() => void mutate()} /> :
         isLoading ? <p role="status">Cargando…</p> :
-        data?.user ? <ProfileDetails data={data} onPractice={onPractice} /> :
+        data?.user ? (
+          <>
+            <ProfileDetails data={data} onPractice={onPractice} />
+            <AccountSettings onDeleted={onBack} />
+          </>
+        ) :
         <p className="muted center">Inicia sesión para ver tu perfil.</p>}
       <div className="results-actions">
         <button className="btn btn-ghost btn-lg" onClick={onBack}>Volver</button>

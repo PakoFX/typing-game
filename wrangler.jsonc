@@ -10,6 +10,9 @@
     "directory": "./public",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
+    // Sin esto, volver de Google es una visita de página y Cloudflare la
+    // contesta con index.html sin pasar por el Worker.
+    "run_worker_first": ["/api/*", "/ws/*"],
   },
   // Cada 5 minutos: cierre de temporada por tandas y limpieza.
   // El cron diario de Gemini llega en la fase 8.
@@ -19,6 +22,8 @@
   // esta línea para encenderlas — track() no hace nada mientras no exista.
   // "analytics_engine_datasets": [{ "binding": "METRICS", "dataset": "caballos_events" }],
   "observability": { "enabled": true },
+  // Las llaves van como secretos: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET y RESEND_API_KEY.
+  "vars": { "EMAIL_FROM": "Caballos <no-responder@correo.caballos.pakofx.online>" },
   "durable_objects": {
     "bindings": [
       { "name": "RACE_ROOM", "class_name": "RaceRoom" },

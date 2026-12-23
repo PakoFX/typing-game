@@ -1,4 +1,7 @@
 import { changePassword, login, logout, me, register } from "./routes/auth";
+import { deleteAccount, getAccount } from "./routes/account";
+import { confirmEmail, requestReset, resetPassword, setEmail } from "./routes/email";
+import { googleCallback, googleSignup, googleStart } from "./routes/google";
 import { randomPhrase } from "./routes/phrases";
 import { leaderboard, profile } from "./routes/boards";
 import { practice } from "./routes/practice";
@@ -27,6 +30,13 @@ export interface Env {
   METRICS?: AnalyticsEngineDataset;
   /** Solo lo usa el cron de frases (fase 8). */
   GEMINI_API_KEY?: string;
+  /** Sin estas llaves, la página no ofrece Google ni el correo. */
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  RESEND_API_KEY?: string;
+  EMAIL_FROM?: string;
+  /** Solo en local: Google y Resend simulados (scripts/fake-services.ts). */
+  SERVICES_BASE?: string;
 }
 
 export default {
@@ -88,18 +98,37 @@ export default {
           return await soloResult(request, env, await getSessionUser(env, request, ctx));
 
         case "POST /api/auth/register":
-          return await register(request, env);
+          return await register(request, env, ctx);
         case "POST /api/auth/login":
           return await login(request, env);
         case "POST /api/auth/logout":
           return await logout(request, env);
 
         case "GET /api/auth/me":
-          return me(request, await getSessionUser(env, request, ctx));
+          return me(request, env, await getSessionUser(env, request, ctx));
 
+        case "POST /api/auth/recover":
+          return await requestReset(request, env, ctx);
+        case "POST /api/auth/reset":
+          return await resetPassword(request, env);
+        case "POST /api/auth/email/confirm":
+          return await confirmEmail(request, env);
+        case "POST /api/auth/google":
+          return await googleStart(request, env, await getSessionUser(env, request, ctx));
+        case "GET /api/auth/google/callback":
+          return await googleCallback(request, env, await getSessionUser(env, request, ctx));
+        case "POST /api/auth/google/signup":
+          return await googleSignup(request, env);
+
+        case "GET /api/auth/account":
+        case "POST /api/auth/email":
+        case "POST /api/auth/delete":
         case "POST /api/auth/password": {
           const user = await getSessionUser(env, request, ctx);
           if (!user) return fail(401, "Necesitas iniciar sesión.");
+          if (route === "GET /api/auth/account") return await getAccount(env, user);
+          if (route === "POST /api/auth/email") return await setEmail(request, env, user);
+          if (route === "POST /api/auth/delete") return await deleteAccount(request, env, user);
           return await changePassword(request, env, user);
         }
 

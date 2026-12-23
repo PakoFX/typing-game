@@ -20,6 +20,7 @@ import { HourglassIcon } from "@phosphor-icons/react/dist/csr/Hourglass";
 import { MedalIcon } from "@phosphor-icons/react/dist/csr/Medal";
 import { PaintBrushIcon } from "@phosphor-icons/react/dist/csr/PaintBrush";
 import { DropIcon } from "@phosphor-icons/react/dist/csr/Drop";
+import { GoogleLogoIcon } from "@phosphor-icons/react/dist/csr/GoogleLogo";
 import { EyeIcon } from "@phosphor-icons/react/dist/csr/Eye";
 import { RobotIcon } from "@phosphor-icons/react/dist/csr/Robot";
 import { ShareNetworkIcon } from "@phosphor-icons/react/dist/csr/ShareNetwork";
@@ -47,6 +48,7 @@ export {
   PaintBrushIcon as PaintBrush,
   DropIcon as Drop,
   EyeIcon as Eye,
+  GoogleLogoIcon as GoogleLogo,
   RobotIcon as Robot,
   ShareNetworkIcon as ShareNetwork,
   ShieldIcon as Shield,

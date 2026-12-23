@@ -1,0 +1,213 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { env, one, ORIGIN, worker } from "./helpers";
+
+interface Mail { to: string[]; subject: string; text: string }
+let mails: Mail[];
+let google: Record<string, unknown> | null;
+let tokenRequest: URLSearchParams;
+
+beforeEach(() => {
+  Object.assign(env, {
+    SERVICES_BASE: "https://servicios.test", GOOGLE_CLIENT_ID: "cliente", GOOGLE_CLIENT_SECRET: "secreto",
+    RESEND_API_KEY: "llave", EMAIL_FROM: "Caballos <no-responder@juego.test>",
+  });
+  mails = [];
+  google = null;
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.endsWith("/emails")) {
+      mails.push(JSON.parse(init.body as string));
+      return Response.json({ id: "1" });
+    }
+    if (url.endsWith("/token")) {
+      tokenRequest = init.body as URLSearchParams;
+      if (!google) return new Response("no", { status: 400 });
+      return Response.json({ id_token: `x.${btoa(JSON.stringify(google))}.x` });
+    }
+    throw new Error(`petición inesperada: ${url}`);
+  });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const PASSWORD = "clave-de-prueba-larga";
+let ip = 0;
+const post = (path: string, body: unknown = {}, cookie = "") => worker.fetch(`${ORIGIN}/api/auth/${path}`, {
+  method: "POST",
+  headers: { origin: ORIGIN, cookie, "cf-connecting-ip": `10.0.0.${++ip}` },
+  body: JSON.stringify(body),
+});
+const get = (path: string, cookie = "") =>
+  worker.fetch(`${ORIGIN}/api/auth/${path}`, { headers: { cookie }, redirect: "manual" });
+const cookies = (res: Response) => res.headers.getSetCookie().map((c) => c.split(";")[0]!).filter((c) => !c.endsWith("="));
+const who = async (cookie: string) =>
+  ((await (await get("me", cookie)).json()) as { user: { username: string } | null }).user?.username;
+
+async function until(check: () => boolean) {
+  for (let i = 0; i < 100 && !check(); i++) await new Promise((r) => setTimeout(r, 10));
+  expect(check()).toBe(true);
+}
+const tokenIn = (mail: Mail) => /#(?:confirmar|restablecer)=([\w-]{43})/.exec(mail.text)![1]!;
+
+async function register(username: string, email?: string) {
+  const res = await post("register", { username, password: PASSWORD, email });
+  expect(res.status).toBe(200);
+  const cookie = cookies(res)[0]!;
+  if (email) {
+    await until(() => mails.length > 0);
+    expect((await post("email/confirm", { token: tokenIn(mails.pop()!) })).status).toBe(200);
+  }
+  return cookie;
+}
+
+describe("correo", () => {
+  test("no queda en la cuenta hasta confirmarlo, y el enlace sirve una vez", async () => {
+    const res = await post("register", { username: "Ana", password: PASSWORD, email: " Ana@Correo.MX " });
+    const cookie = cookies(res)[0]!;
+    await until(() => mails.length === 1);
+    expect(mails[0]!.to).toEqual(["ana@correo.mx"]);
+    expect(await (await get("account", cookie)).json()).toEqual({ email: null, google: false, hasPassword: true });
+
+    const token = tokenIn(mails[0]!);
+    expect(await one("SELECT COUNT(*) c FROM auth_tokens WHERE id = ?", token)).toEqual({ c: 0 }); // solo el hash
+    expect((await post("email/confirm", { token })).status).toBe(200);
+    expect((await post("email/confirm", { token })).status).toBe(400);
+    expect(await (await get("account", cookie)).json()).toMatchObject({ email: "ana@correo.mx" });
+  });
+
+  test("cambiarlo pide la contraseña, y uno ajeno no se delata", async () => {
+    await register("Dueña", "duena@correo.mx");
+    const cookie = await register("Beto");
+    expect((await post("email", { email: "beto@correo.mx", password: "otra" }, cookie)).status).toBe(401);
+    expect((await post("email", { email: "no-es-correo", password: PASSWORD }, cookie)).status).toBe(400);
+    expect((await post("email", { email: "beto@correo.mx", password: PASSWORD })).status).toBe(401);
+    expect(mails).toHaveLength(0);
+
+    const res = await post("email", { email: "duena@correo.mx", password: PASSWORD }, cookie);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(mails[0]!.subject).toContain("ya tiene cuenta");
+    expect(mails[0]!.text).not.toContain("#confirmar");
+  });
+
+  test("dos cuentas no pueden confirmar el mismo correo", async () => {
+    const [a, b] = [await register("Primera"), await register("Segunda")];
+    await post("email", { email: "x@correo.mx", password: PASSWORD }, a);
+    await post("email", { email: "x@correo.mx", password: PASSWORD }, b);
+    expect((await post("email/confirm", { token: tokenIn(mails[0]!) })).status).toBe(200);
+    expect((await post("email/confirm", { token: tokenIn(mails[1]!) })).status).toBe(409);
+  });
+});
+
+describe("recuperar la contraseña", () => {
+  test("cambia la contraseña, cierra las demás sesiones y el enlace muere", async () => {
+    const old = await register("Olvido", "olvido@correo.mx");
+    expect(await (await post("recover", { email: "OLVIDO@correo.mx" })).json()).toEqual({ ok: true });
+    await until(() => mails.length === 1);
+    const token = tokenIn(mails[0]!);
+
+    expect((await post("reset", { token, password: "corta" })).status).toBe(400);
+    const both = await Promise.all(["nueva-clave-larga-1", "nueva-clave-larga-2"].map((password) => post("reset", { token, password })));
+    expect(both.map((r) => r.status).sort()).toEqual([200, 400]);
+    expect(await who(old)).toBeUndefined();
+    expect(await who(cookies(both.find((r) => r.ok)!)[0]!)).toBe("Olvido");
+    expect((await post("login", { username: "Olvido", password: PASSWORD })).status).toBe(401);
+  });
+
+  test("con un correo desconocido contesta igual y no manda nada", async () => {
+    const res = await post("recover", { email: "nadie@correo.mx" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(mails).toHaveLength(0);
+  });
+
+  test("un enlace vencido no sirve, y no se puede llenar un buzón", async () => {
+    await register("Vencido", "vencido@correo.mx");
+    await post("recover", { email: "vencido@correo.mx" });
+    await until(() => mails.length === 1);
+    await env.DB.prepare("UPDATE auth_tokens SET expires_at = 1").run();
+    expect((await post("reset", { token: tokenIn(mails[0]!), password: "nueva-clave-larga-1" })).status).toBe(400);
+
+    const burst = await Promise.all(Array.from({ length: 12 }, () => post("recover", { email: "vencido@correo.mx" })));
+    expect(burst.filter((r) => r.ok).length).toBeLessThan(5);
+    expect(burst.some((r) => r.status === 429)).toBe(true);
+  });
+});
+
+describe("Google", () => {
+  async function flow(sub: string, email: string | null, opts: { cookie?: string; link?: boolean; claims?: object; state?: string } = {}) {
+    const start = await post("google", { link: opts.link }, opts.cookie);
+    expect(start.status).toBe(200);
+    const q = new URL(((await start.json()) as { url: string }).url).searchParams;
+    google = {
+      iss: "https://accounts.google.com", aud: "cliente", exp: Date.now() / 1000 + 600, nonce: q.get("nonce"),
+      sub, email, email_verified: email !== null, ...opts.claims,
+    };
+    const jar = [...cookies(start), opts.cookie].filter(Boolean).join("; ");
+    const res = await get(`google/callback?code=c&state=${opts.state ?? q.get("state")}`, jar);
+    expect(res.status).toBe(302);
+    return { outcome: res.headers.get("location")!.split("=")[1], jar: cookies(res).join("; "), start, q };
+  }
+
+  test("cuenta nueva: elige apodo, entra, y la siguiente vez entra directo", async () => {
+    const first = await flow("g1", "nueva@gmail.com");
+    expect(first.outcome).toBe("apodo");
+    expect(first.start.headers.get("set-cookie")).toMatch(/^__Host-google=.*HttpOnly.*Secure/);
+    expect(first.q.get("scope")).toBe("openid email");
+    expect(tokenRequest.get("code_verifier")).toHaveLength(43);
+
+    const res = await post("google/signup", { username: "Relámpago" }, first.jar);
+    expect(res.status).toBe(200);
+    expect((await post("google/signup", { username: "Otro" }, first.jar)).status).toBe(400);
+    const cookie = cookies(res)[0]!;
+    expect(await (await get("account", cookie)).json()).toEqual({ email: "nueva@gmail.com", google: true, hasPassword: false });
+
+    const again = await flow("g1", "cambio@gmail.com");
+    expect(again.outcome).toBe("ok");
+    expect(await who(again.jar)).toBe("Relámpago");
+  });
+
+  test("rechaza state ajeno, audiencia ajena, nonce ajeno y token vencido", async () => {
+    expect((await flow("g2", null, { state: "otro" })).outcome).toBe("error");
+    for (const claims of [{ aud: "otro" }, { nonce: "otro" }, { exp: 1 }, { iss: "https://malo.test" }]) {
+      expect((await flow("g2", null, { claims })).outcome).toBe("error");
+    }
+    expect((await get("google/callback?code=c&state=undefined")).headers.get("location")).toBe("/?cuenta=error");
+  });
+
+  test("no se mete a una cuenta por coincidir el correo; con sesión sí se conecta", async () => {
+    const cookie = await register("Carla", "carla@gmail.com");
+    expect((await flow("g3", "carla@gmail.com")).outcome).toBe("correo-en-uso");
+    expect((await flow("g3", "carla@gmail.com", { cookie, link: true })).outcome).toBe("conectada");
+    expect(await who((await flow("g3", "carla@gmail.com")).jar)).toBe("Carla");
+
+    const other = await register("Dario");
+    expect((await flow("g3", "carla@gmail.com", { cookie: other, link: true })).outcome).toBe("google-en-uso");
+  });
+
+  test("un correo que Google no verificó no se guarda", async () => {
+    const { jar } = await flow("g4", "sin@verificar.mx", { claims: { email_verified: false } });
+    const res = await post("google/signup", { username: "Verif" }, jar);
+    expect(await (await get("account", cookies(res)[0]!)).json()).toMatchObject({ email: null });
+  });
+});
+
+test("borrar la cuenta quita lo personal y libera el usuario y el correo", async () => {
+  const cookie = await register("Adiós", "adios@correo.mx");
+  const id = (await one<{ id: string }>("SELECT id FROM users WHERE email = 'adios@correo.mx'"))!.id;
+  await env.DB.prepare("INSERT INTO user_stats (user_id, races, updated_at) VALUES (?, 3, 0)").bind(id).run();
+  expect((await post("delete", { username: "Adiós", password: "mala" }, cookie)).status).toBe(401);
+  expect((await post("delete", { username: "Otra", password: PASSWORD }, cookie)).status).toBe(400);
+  expect((await post("delete", { username: "adiós", password: PASSWORD }, cookie)).status).toBe(200);
+  expect(await who(cookie)).toBeUndefined();
+  expect(await one("SELECT username, email FROM users WHERE id = ?", id)).toEqual({ username: "Cuenta borrada", email: null });
+  expect(await one("SELECT * FROM user_stats WHERE user_id = ?", id)).toBeNull();
+  await register("Adiós", "adios@correo.mx");
+});
+
+test("sin llaves, la página no ofrece nada de esto y el registro ignora el correo", async () => {
+  Object.assign(env, { GOOGLE_CLIENT_ID: "", RESEND_API_KEY: "" });
+  expect(await (await get("me")).json()).toMatchObject({ methods: { google: false, email: false } });
+  expect((await post("google")).status).toBe(503);
+  expect((await post("recover", { email: "a@b.mx" })).status).toBe(503);
+  expect((await post("register", { username: "Simple", password: PASSWORD, email: "a@b.mx" })).status).toBe(200);
+  expect(mails).toHaveLength(0);
+});

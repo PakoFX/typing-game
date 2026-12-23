@@ -2,20 +2,13 @@ import { useEffect, useState } from "react";
 import useSWR from "swr";
 import type { View } from "../App";
 import type { RoomEntry } from "../engine/RaceSocket";
+import { Account } from "../components/Account";
 import { Retry } from "../components/Retry";
 import { Credits } from "../components/Credits";
-import { Silks } from "../components/Silks";
 import { Flag, HorseIcon, Trophy, Warning } from "../components/icons";
 import { fetcher, post } from "../lib/api";
-import {
-  clearEntryParams, copyToClipboard, readEntryParams, referralUrl, rememberReferrer, storedReferrer,
-} from "../lib/links";
-
-export interface Me {
-  user: { id: string; username: string; role: string } | null;
-  guest: boolean;
-  guestId?: string;
-}
+import type { Me } from "../lib/me";
+import { clearEntryParams, readEntryParams, rememberReferrer } from "../lib/links";
 
 export function Home({ onEnter, onNavigate }: {
   onEnter: (entry: RoomEntry) => void;
@@ -63,7 +56,7 @@ export function Home({ onEnter, onNavigate }: {
         </div>
       </section>
 
-      <Account me={me} mutate={mutate} />
+      <Account me={me} refresh={mutate} />
       <Credits />
     </div>
   );
@@ -140,93 +133,6 @@ function RoomEntryForm({ me, onEnter }: {
           salir en las clasificaciones y jugar rankeds hace falta cuenta.
         </p>
       )}
-    </section>
-  );
-}
-
-function Account({ me, mutate }: { me?: Me; mutate: () => Promise<unknown> }) {
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [showAuth, setShowAuth] = useState(false);
-
-  const [copied, setCopied] = useState(false);
-
-  async function auth(route: "login" | "register") {
-    setAuthError(null);
-    setBusy(true);
-    try {
-      await post(`/api/auth/${route}`, {
-        username, password,
-        ...(route === "register" ? { ref: storedReferrer() } : {}),
-      });
-      setPassword("");
-      await mutate();
-    } catch (err) {
-      setAuthError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <section className="panel">
-      {me?.user ? (
-        <>
-          <div className="auth-in">
-            <span className="row-label">
-              <Silks slot={0} color="#ffb43c" size={20} />
-              Corres como <strong>{me.user.username}</strong>
-            </span>
-            <button className="btn btn-ghost btn-sm" onClick={async () => {
-              setAuthError(null);
-              try {
-                await post("/api/auth/logout");
-                await mutate();
-              } catch (err) {
-                setAuthError((err as Error).message);
-              }
-            }}>Cerrar sesión</button>
-          </div>
-
-          {/* Referidos: un enlace por persona, no un programa de puntos. */}
-          <div className="invite">
-            <input className="input" aria-label="Enlace de invitación" readOnly value={referralUrl(me.user.username)}
-                   onFocus={(e) => e.currentTarget.select()} />
-            <button className="btn btn-sm" onClick={async () => {
-              setCopied(await copyToClipboard(referralUrl(me.user!.username)));
-              setTimeout(() => setCopied(false), 1600);
-            }}>{copied ? "Copiado" : "Copiar"}</button>
-          </div>
-          <p className="hint">Quien se registre con tu enlace queda apuntado como invitado tuyo.</p>
-        </>
-      ) : showAuth ? (
-        <>
-          <div className="card-title"><h2>Cuenta</h2></div>
-          <div className="row" style={{ marginTop: 0 }}>
-            <input className="input" aria-label="Usuario" placeholder="Usuario" autoComplete="username"
-                   maxLength={15} value={username}
-                   onChange={(e) => setUsername(e.target.value)} />
-            <input className="input" type="password" aria-label="Contraseña" placeholder="Contraseña"
-                   autoComplete="current-password" maxLength={200} value={password}
-                   onChange={(e) => setPassword(e.target.value)}
-                   onKeyDown={(e) => e.key === "Enter" && auth("login")} />
-          </div>
-          <div className="row">
-            <button className="btn btn-primary" disabled={busy} onClick={() => auth("login")}>Entrar</button>
-            <button className="btn" disabled={busy} onClick={() => auth("register")}>Crear cuenta</button>
-            <button className="btn btn-ghost btn-sm" onClick={() => setShowAuth(false)}>Ahora no</button>
-          </div>
-          {storedReferrer() && <p className="hint">Te invitó <strong>{storedReferrer()}</strong>.</p>}
-        </>
-      ) : (
-        <div className="auth-in">
-          <span className="muted">Sin cuenta tus tiempos no se guardan.</span>
-          <button className="btn btn-sm" onClick={() => setShowAuth(true)}>Entrar o registrarse</button>
-        </div>
-      )}
-      {authError && <p role="alert" className="error">{authError}</p>}
     </section>
   );
 }

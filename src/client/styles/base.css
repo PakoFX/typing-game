@@ -147,6 +147,10 @@ select:disabled { opacity: 0.4; }
   color: var(--chalk); margin-bottom: 5px;
 }
 .field .input { width: 100%; margin-bottom: 13px; }
+.wrap { overflow-wrap: anywhere; }
+.hint a, .legal a { color: var(--sodium); }
+.legal { line-height: 1.6; }
+.legal h2 { margin-top: 26px; }
 
 .code-input {
   font-family: var(--mono); font-weight: 700; letter-spacing: 0.42em;

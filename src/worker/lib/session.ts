@@ -1,6 +1,7 @@
 import { ulid } from "../../shared/ids";
 import type { Env } from "../index";
 import { buildCookie, clearCookie, isSecure, readCookie, sha256Hex } from "./http";
+import { newToken } from "./tokens";
 
 export const SESSION_COOKIE = "sid";
 export const GUEST_COOKIE = "gid";
@@ -16,15 +17,6 @@ export interface SessionUser {
   flags: number;
   mount: string;
   hat: string;
-}
-
-/** Token opaco de 256 bits. Se guarda su sha256, nunca el token. */
-function newToken(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  return btoa(String.fromCharCode(...bytes))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
 }
 
 /**

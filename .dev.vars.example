@@ -3,5 +3,12 @@
 # Solo hace falta para el cron de generación de frases (fase 8).
 GEMINI_API_KEY=
 
+# Entrar con Google y correos. Para probar sin llaves reales, usa
+# scripts/fake-services.ts y deja estos valores tal cual.
+SERVICES_BASE=http://127.0.0.1:8799
+GOOGLE_CLIENT_ID=local
+GOOGLE_CLIENT_SECRET=local
+RESEND_API_KEY=local
+
 # No hace falta ningún secreto de sesión: las sesiones son tokens opacos
 # aleatorios guardados en D1, no cookies firmadas.
