@@ -119,45 +119,13 @@ scripts/               Generación de frases y partidas simuladas
 
 ---
 
-## Desarrollo
+## Calidad
 
-Requiere [Bun](https://bun.sh) y Node.js.
-
-```bash
-git clone https://github.com/PakoFX/typing-game.git
-cd typing-game
-bun install
-bun run migrate:local
-bun run dev
-```
-
-El juego queda en `http://localhost:8787`. No hace falta configurar ninguna variable de entorno.
-
-### Pruebas
-
-| Comando | Qué revisa |
+| Pruebas | Qué revisan |
 | --- | --- |
-| `bun run test` | Reglas puras y cliente |
-| `bun run test:workers` | Salas, emparejamiento, temporadas, cuentas y persistencia |
-| `bun run typecheck` | Tipos |
-| `bun run scripts/smoke-race.ts` | Una carrera completa contra el servidor local |
-| `bun run scripts/smoke-disconnect.ts` | Una desconexión a media carrera |
-| `bun run scripts/smoke-ranked.ts` | Una partida de ranked de tres cuentas |
-
-Los tres últimos necesitan `bun run dev` en otra terminal.
-
----
-
-## Despliegue
-
-El despliegue es manual y requiere acceso a la cuenta de Cloudflare:
-
-```bash
-bun run migrate:remote
-bun run deploy
-```
-
-Las salas abiertas pueden perderse al publicar una versión que cambie su formato interno.
+| Reglas y cliente | Tecleo, puntos, Elo, códec de fantasmas, protocolo y estado de la interfaz |
+| Servidor | Salas, reconexión, emparejamiento, temporadas, cuentas y persistencia, dentro del runtime de Workers |
+| Partidas simuladas | Carrera completa, desconexión a media carrera y una partida de ranked de tres cuentas |
 
 ---
 
@@ -169,4 +137,6 @@ Las salas abiertas pueden perderse al publicar una versión que cambie su format
 
 ## Derechos
 
-El repositorio es público, pero todavía no tiene una licencia de uso. La música pertenece a su autor.
+**© 2026 Francisco Xavier Viveros Salmones. Todos los derechos reservados.** El repositorio es público solo para consulta: no tiene licencia de uso, así que nadie puede copiar, modificar ni reutilizar su código, documentación o diseño sin permiso escrito del autor. Detalle en [`LICENSE`](LICENSE).
+
+La música, las bibliotecas, las tipografías y los iconos de terceros conservan sus propios derechos y licencias.
