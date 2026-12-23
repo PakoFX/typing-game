@@ -19,6 +19,9 @@ const PER_SECOND = 30;
 const CHAT_BURST = 5;
 const CHAT_PER_SECOND = 1;
 
+const WATCH = "watch";
+const MAX_WATCHERS = 30;
+
 interface Bucket {
   tokens: number;
   at: number;
@@ -55,6 +58,18 @@ export class RoomSockets {
     this.ctx.acceptWebSocket(ws, [`slot:${slot.slot}`]);
     ws.serializeAttachment({ slot: slot.slot, conn: slot.conn } satisfies Attachment);
     this.messages.delete(slot.slot);
+  }
+
+  /** Admite a alguien que solo mira. False si ya no caben más. */
+  acceptWatcher(ws: WebSocket): boolean {
+    if (this.ctx.getWebSockets(WATCH).length >= MAX_WATCHERS) return false;
+    this.ctx.acceptWebSocket(ws, [WATCH]);
+    ws.serializeAttachment({ slot: -1, conn: 0 } satisfies Attachment);
+    return true;
+  }
+
+  sendToWatchers(msg: ServerMessage) {
+    for (const ws of this.ctx.getWebSockets(WATCH)) this.send(ws, msg);
   }
 
   /** El slot de este socket, o undefined si ya lo reemplazó otro más nuevo. */

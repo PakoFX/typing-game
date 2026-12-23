@@ -3,8 +3,10 @@ import {
 } from "../../shared/elo";
 import { encodeGhost, MAX_GHOST_BYTES, type GhostRun } from "../../shared/ghost";
 import { ulid } from "../../shared/ids";
+import type { KeyCount } from "../../shared/key-stats";
 import type { RoomSettings, RoundResultView, StandingView } from "../../shared/protocol";
 import type { Env } from "../index";
+import { keyStatsBatch } from "../lib/key-stats";
 
 /**
  * Construcción de los batches que el Durable Object escribe en D1.
@@ -27,6 +29,8 @@ export interface MatchStart {
   settings: RoomSettings;
   /** No nulo solo en ranked. */
   seasonId: string | null;
+  /** Reto del día: se corre a solas. */
+  solo?: boolean;
   playerCount: number;
   startedAt: number;
 }
@@ -44,6 +48,10 @@ export interface RoundPersist {
   charsTotal: number;
   results: RoundResultView[];
   players: PersistPlayer[];
+  /** Fecha del reto del día, si lo es. */
+  daily?: string | null;
+  /** Aciertos y fallos por tecla de cada cuenta. */
+  keys?: { userId: string; counts: KeyCount[] }[];
 }
 
 /** Día UTC, la clave de la tabla rodante diaria. */
@@ -60,7 +68,7 @@ export function matchInsert(db: D1Database, m: MatchStart): D1PreparedStatement 
        ON CONFLICT(id) DO NOTHING`,
     )
     .bind(
-      m.matchId, m.roomCode, m.seasonId ? "ranked" : "casual", m.settings.mode, m.settings.lang,
+      m.matchId, m.roomCode, m.seasonId ? "ranked" : m.solo ? "solo" : "casual", m.settings.mode, m.settings.lang,
       m.settings.category, m.settings.difficulty, m.settings.timeLimitSeconds,
       m.settings.totalRounds, m.seasonId, m.playerCount, m.startedAt,
     );
@@ -150,11 +158,35 @@ export function roundCloseBatch(db: D1Database, r: RoundPersist, now: number): D
     }
   }
 
+  if (r.daily) stmts.push(...dailyStatements(db, r, r.daily));
+
+  const unscored = { sql: "SELECT 1 FROM match_rounds WHERE id = ? AND scored_at IS NULL", binds: [r.roundId] };
+  for (const { userId, counts } of r.keys ?? []) stmts.push(...keyStatsBatch(db, userId, counts, unscored));
+
   stmts.push(
     db.prepare("UPDATE match_rounds SET scored_at = ?1, ended_at = ?1 WHERE id = ?2 AND scored_at IS NULL")
       .bind(now, r.roundId),
   );
   return stmts;
+}
+
+/** Reto del día: se conserva el mejor intento y se cuentan todos los terminados. */
+function dailyStatements(db: D1Database, r: RoundPersist, day: string): D1PreparedStatement[] {
+  const userOf = new Map(r.players.map((p) => [p.slot, p.userId]));
+  return r.results.flatMap((res) => {
+    const userId = userOf.get(res.slot);
+    if (!userId || res.status !== "finished") return [];
+    return [db.prepare(
+      `INSERT INTO daily_results (day, user_id, finish_ms, wpm, accuracy)
+       SELECT ?1, ?2, ?3, ?4, ?5
+        WHERE EXISTS (SELECT 1 FROM match_rounds WHERE id = ?6 AND scored_at IS NULL)
+       ON CONFLICT(day, user_id) DO UPDATE SET
+         wpm       = CASE WHEN ?3 < finish_ms THEN ?4 ELSE wpm END,
+         accuracy  = CASE WHEN ?3 < finish_ms THEN ?5 ELSE accuracy END,
+         finish_ms = MIN(finish_ms, ?3),
+         attempts  = attempts + 1`,
+    ).bind(day, userId, res.finishMs, res.wpm, res.accuracy, r.roundId)];
+  });
 }
 
 export interface GhostCandidate {
@@ -212,6 +244,8 @@ export interface MatchEnd {
   seasonId: string | null;
   standings: StandingView[];
   players: (PersistPlayer & { avgWpm: number })[];
+  /** Sin otra persona enfrente no hay victoria: ganarles a los bots no cuenta. */
+  uncontested?: boolean;
   now: number;
 }
 
@@ -280,7 +314,7 @@ export function matchEndBatch(
       ),
     );
 
-    if (p.userId) {
+    if (p.userId && !m.uncontested) {
       stmts.push(
         db.prepare(
           `INSERT INTO user_stats (user_id, races, matches, wins, podiums, dnf, best_wpm,

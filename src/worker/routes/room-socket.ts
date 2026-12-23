@@ -27,6 +27,9 @@ export async function handleRoomSocket(request: Request, env: Env, ctx: Executio
   const user = await getSessionUser(env, request, ctx);
   const guest = user ? null : ensureGuestId(request);
 
+  // Mirar no tiene caballo ni nombre: se resuelve antes que todo lo demás.
+  const watch = url.searchParams.get("watch") === "1";
+
   // El cliente pide ranked, pero quien decide es el Matchmaker: solo entran los
   // que él emparejó en esta sala.
   const wantsRanked = url.searchParams.get("ranked") === "1";
@@ -39,6 +42,10 @@ export async function handleRoomSocket(request: Request, env: Env, ctx: Executio
   // En ranked se juega con el nombre de la cuenta.
   headers.set("x-auth-name", (ranked ? null : url.searchParams.get("name")) || user?.username || "Jinete");
   headers.set("x-ranked", ranked ? JSON.stringify(ranked) : "");
+  headers.set("x-daily", !ranked && url.searchParams.get("daily") === "1" ? "1" : "");
+  headers.set("x-mount", user?.mount ?? "");
+  headers.set("x-hat", user?.hat ?? "");
+  headers.set("x-watch", watch ? "1" : "");
 
   const stub = env.RACE_ROOM.get(env.RACE_ROOM.idFromName(code));
   const res = await stub.fetch(new Request(url, { headers, method: request.method }));

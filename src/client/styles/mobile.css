@@ -23,11 +23,14 @@
   .card-title h2 { font-size: 1.65rem; }
   .row { flex-direction: column; align-items: stretch; }
   .row .btn { width: 100%; }
+  .bots { display: grid; grid-template-columns: 1fr 1fr; }
+  .bots .row-label { grid-column: 1 / -1; }
+  .player-list .btn { margin-left: auto; }
 }
 
 /* Sin teclado físico no hay Tab ni Esc: al chat se entra tocándolo. */
 @media (hover: none) and (pointer: coarse) {
-  .typing-hint { display: none; }
+  .typing-hint, .power kbd { display: none; }
 }
 
 /* Los efectos son sabor, no información: quien pide menos movimiento no los ve. */

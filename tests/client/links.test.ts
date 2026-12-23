@@ -9,7 +9,7 @@ test("el reto conserva el ULID y se puede combinar con una invitación o referid
     const url = ghostUrl(id);
     expect(url).toBe(`https://juego.test/?fantasma=${id}`);
     expect(readEntryParams(new URL(url).search + "&sala=abcdef&de=Ana"))
-      .toEqual({ ghostId: id, roomCode: "ABCDEF", referrer: "Ana" });
+      .toEqual({ ghostId: id, roomCode: "ABCDEF", referrer: "Ana", watchCode: null, daily: false });
     expect(readEntryParams("?fantasma=incorrecto").ghostId).toBeNull();
   } finally {
     if (original) Object.defineProperty(globalThis, "location", original);

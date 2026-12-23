@@ -90,7 +90,7 @@ export async function profile(request: Request, env: Env, user: SessionUser | nu
     `SELECT m.id, m.mode, m.started_at, m.total_rounds, m.player_count,
             r.final_rank, r.total_points, r.avg_wpm, r.elo_delta, r.elo_after
        FROM match_results r JOIN matches m ON m.id = r.match_id
-      WHERE r.user_id = ?1 ${before ? "AND m.id < ?2" : ""}
+      WHERE r.user_id = ?1 AND m.mode <> 'solo' ${before ? "AND m.id < ?2" : ""}
       ORDER BY m.id DESC LIMIT 20`,
   ).bind(...(before ? [row.id, before] : [row.id])).all();
 

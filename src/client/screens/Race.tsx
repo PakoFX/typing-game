@@ -5,6 +5,8 @@ import { computeWpm } from "../../shared/wpm";
 import { Chat } from "../components/Chat";
 import { Phrase } from "../components/Phrase";
 import { Track } from "../components/Track";
+import { PowerBar } from "../components/PowerBar";
+import { rivalMarkers } from "../lib/markers";
 import { Skull } from "../components/icons";
 import { useRaceClock } from "../state/useRaceClock";
 import { useRaceInput } from "../state/useRaceInput";
@@ -15,13 +17,6 @@ interface Props {
   round: RoundView;
   official: OfficialTyping;
   onAbandon: () => void;
-}
-
-function rivalMarkers({ tick, players, mySlot }: RoomModel) {
-  return [...tick.values()].filter(t => t.slot !== mySlot && !t.done).map(t => ({
-    slot: t.slot, index: t.index,
-    color: players.find(p => p.slot === t.slot)?.color ?? "#91a396",
-  }));
 }
 
 export function Race({ room, round, official, onAbandon }: Props) {
@@ -93,6 +88,8 @@ export function Race({ room, round, official, onAbandon }: Props) {
             : <><kbd>Tab</kbd> para hablar</>}
         </p>
       </section>
+
+      {room.settings.powers && <PowerBar room={room} typing={running && mode === "typing"} />}
 
       <Chat
         lines={room.chat}

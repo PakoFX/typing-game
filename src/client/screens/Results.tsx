@@ -1,8 +1,9 @@
 import { resultRows } from "../lib/resultRows";
-import type { RoundEndView } from "../../shared/protocol";
+import type { PlayerView, RoundEndView } from "../../shared/protocol";
 import type { FinishStatus } from "../../shared/scoring";
 import { Credits } from "../components/Credits";
 import { HorseIcon, RankBadge, RankDelta } from "../components/icons";
+import { RoundActions } from "../components/RoundActions";
 import { SaddleNumber, Silks } from "../components/Silks";
 import type { RoomModel } from "../state/useRoomConnection";
 
@@ -19,23 +20,22 @@ const STATUS_LABEL: Record<FinishStatus, string> = {
   dnf: "Abandonó",
 };
 
-export function Results({ room, end, onLobby }: {
+export function Results({ room, end, onLeave }: {
   room: RoomModel;
   end: RoundEndView;
-  onLobby: () => void;
+  onLeave: () => void;
 }) {
   const byColor = new Map(room.players.map((p) => [p.slot, p.color]));
   const rows = resultRows(end);
-  const isOwner = room.players.find((p) => p.slot === room.mySlot)?.isOwner ?? false;
 
   return (
     <div className="results">
       <header className="results-head">
         <p className="eyebrow">{end.hasNextRound ? "Fin de carrera" : "Fin de la jornada"}</p>
-        <h2>{end.hasNextRound ? "Llegada" : "Clasificación final"}</h2>
+        <h2>{room.daily ? "Reto del día" : end.hasNextRound ? "Llegada" : "Clasificación final"}</h2>
       </header>
 
-      {end.hasNextRound && <PhotoFinish end={end} byColor={byColor} />}
+      {end.hasNextRound && <PhotoFinish end={end} players={room.players} />}
 
       <div className="table-scroll">
         <table className="results-table">
@@ -80,15 +80,7 @@ export function Results({ room, end, onLobby }: {
       </div>
 
       <div className="results-actions">
-        {end.hasNextRound ? (
-          room.ranked ? <p className="muted">Esperando la siguiente carrera…</p> : isOwner ? (
-            <button className="btn btn-primary btn-lg" onClick={() => room.send({ t: "start" })}>Siguiente carrera</button>
-          ) : (
-            <p className="muted">Esperando a que el anfitrión dé salida a la siguiente…</p>
-          )
-        ) : (
-          <button className="btn btn-primary btn-lg" onClick={onLobby}>Volver al lobby</button>
-        )}
+        <RoundActions room={room} end={end} onLeave={onLeave} />
       </div>
 
       <Credits />
@@ -96,7 +88,8 @@ export function Results({ room, end, onLobby }: {
   );
 }
 
-function PhotoFinish({ end, byColor }: { end: RoundEndView; byColor: Map<number, string> }) {
+function PhotoFinish({ end, players }: { end: RoundEndView; players: PlayerView[] }) {
+  const bySlot = new Map(players.map((p) => [p.slot, p]));
   return (
     <div className="photo-finish">
       {end.results.slice(0, 4).map((r) => {
@@ -106,8 +99,8 @@ function PhotoFinish({ end, byColor }: { end: RoundEndView; byColor: Map<number,
         const atras = finished ? Math.min(58, ((r.finishMs! - lider) / lider) * 110) : 62;
         return (
           <div className="pf-row" key={r.slot} style={{ paddingLeft: `calc(74% - ${atras}%)` }}>
-            <SaddleNumber slot={r.slot} color={byColor.get(r.slot) ?? "#91a396"} />
-            <HorseIcon slot={r.slot} size={26} />
+            <SaddleNumber slot={r.slot} color={bySlot.get(r.slot)?.color ?? "#91a396"} />
+            <HorseIcon slot={r.slot} size={26} mount={bySlot.get(r.slot)?.mount} hat={bySlot.get(r.slot)?.hat} />
             <span className="pf-name">{r.nickname}</span>
           </div>
         );

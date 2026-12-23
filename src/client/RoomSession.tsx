@@ -3,6 +3,7 @@ import type { RoomEntry } from "./engine/RaceSocket";
 import { Lobby } from "./screens/Lobby";
 import { Race } from "./screens/Race";
 import { Results } from "./screens/Results";
+import { Watch } from "./screens/Watch";
 import { useRoomConnection } from "./state/useRoomConnection";
 
 export function RoomSession({ entry, onExit }: { entry: RoomEntry; onExit: () => void }) {
@@ -28,11 +29,12 @@ export function RoomSession({ entry, onExit }: { entry: RoomEntry; onExit: () =>
       {room.error && <div className="banner" role="alert">{room.error}
         <button className="btn btn-ghost" onClick={leave}>Volver</button>
       </div>}
-      {room.round && room.official ? (
+      {room.watching && !room.lastRound ? <Watch room={room} onLeave={leave} /> :
+      room.round && room.official ? (
         <Race key={room.round.startAt} room={room} round={room.round}
           official={room.official} onAbandon={leave} />
       ) : room.lastRound ? (
-        <Results room={room} end={room.lastRound} onLobby={leave} />
+        <Results room={room} end={room.lastRound} onLeave={leave} />
       ) : room.phase === "scoring" ? (
         <p role="status">Calculando resultados…</p>
       ) : (

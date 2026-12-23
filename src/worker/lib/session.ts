@@ -14,6 +14,8 @@ export interface SessionUser {
   username: string;
   role: string;
   flags: number;
+  mount: string;
+  hat: string;
 }
 
 /** Token opaco de 256 bits. Se guarda su sha256, nunca el token. */
@@ -103,7 +105,7 @@ export async function getSessionUser(
 
   const row = await env.DB.prepare(
     `SELECT s.id AS sid, s.expires_at, s.last_used_at,
-            u.id, u.username, u.role, u.flags, u.banned_until, u.deleted_at
+            u.id, u.username, u.role, u.flags, u.mount, u.hat, u.banned_until, u.deleted_at
        FROM sessions s
        JOIN users u ON u.id = s.user_id
       WHERE s.id = ?`,
@@ -117,6 +119,8 @@ export async function getSessionUser(
       username: string;
       role: string;
       flags: number;
+      mount: string;
+      hat: string;
       banned_until: number | null;
       deleted_at: number | null;
     }>();
@@ -135,7 +139,7 @@ export async function getSessionUser(
     );
   }
 
-  return { id: row.id, username: row.username, role: row.role, flags: row.flags };
+  return { id: row.id, username: row.username, role: row.role, flags: row.flags, mount: row.mount, hat: row.hat };
 }
 
 export async function destroySession(env: Env, request: Request): Promise<string> {

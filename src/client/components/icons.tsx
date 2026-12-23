@@ -19,10 +19,16 @@ import { HorseIcon as PhosphorHorse } from "@phosphor-icons/react/dist/csr/Horse
 import { HourglassIcon } from "@phosphor-icons/react/dist/csr/Hourglass";
 import { MedalIcon } from "@phosphor-icons/react/dist/csr/Medal";
 import { PaintBrushIcon } from "@phosphor-icons/react/dist/csr/PaintBrush";
+import { DropIcon } from "@phosphor-icons/react/dist/csr/Drop";
+import { EyeIcon } from "@phosphor-icons/react/dist/csr/Eye";
+import { RobotIcon } from "@phosphor-icons/react/dist/csr/Robot";
+import { ShareNetworkIcon } from "@phosphor-icons/react/dist/csr/ShareNetwork";
+import { ShieldIcon } from "@phosphor-icons/react/dist/csr/Shield";
 import { SkullIcon } from "@phosphor-icons/react/dist/csr/Skull";
 import { TrophyIcon } from "@phosphor-icons/react/dist/csr/Trophy";
 import { WarningIcon } from "@phosphor-icons/react/dist/csr/Warning";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
+import { DEFAULT_MOUNT, findItem } from "../../shared/stable";
 
 export {
   ArrowDownIcon as ArrowDown,
@@ -39,6 +45,11 @@ export {
   HourglassIcon as Hourglass,
   MedalIcon as Medal,
   PaintBrushIcon as PaintBrush,
+  DropIcon as Drop,
+  EyeIcon as Eye,
+  RobotIcon as Robot,
+  ShareNetworkIcon as ShareNetwork,
+  ShieldIcon as Shield,
   SkullIcon as Skull,
   TrophyIcon as Trophy,
   WarningIcon as Warning,
@@ -68,19 +79,24 @@ const TINTES = [
 export function HorseIcon({
   slot = 0,
   size = 32,
+  mount = DEFAULT_MOUNT,
+  hat,
 }: {
   /** El dorsal decide el tinte, igual que decide los colores de cuadra. */
   slot?: number;
   color?: string;
   size?: number;
+  /** Identificadores del establo. */
+  mount?: string;
+  hat?: string;
 }) {
+  // Solo se tiñe el caballo: las demás monturas ya se distinguen entre sí.
+  const filter = mount === DEFAULT_MOUNT ? TINTES[slot % TINTES.length] : undefined;
+  const hatEmoji = findItem("hat", hat)?.emoji;
   return (
-    <span
-      className="horse-emoji"
-      style={{ fontSize: size, filter: TINTES[slot % TINTES.length] }}
-      aria-hidden="true"
-    >
-      🏇
+    <span className="mount" style={{ fontSize: size }} aria-hidden="true">
+      <span className="horse-emoji" style={{ filter }}>{findItem("mount", mount)?.emoji ?? "🏇"}</span>
+      {hatEmoji && <span className="mount-hat">{hatEmoji}</span>}
     </span>
   );
 }

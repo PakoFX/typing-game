@@ -1,22 +1,26 @@
 import { DurableObject } from "cloudflare:workers";
-import { LIVES_BY_DIFFICULTY } from "../../shared/constants";
-import { runFromKeystrokes } from "../../shared/ghost";
+import { LIVES_BY_DIFFICULTY, MAX_PLAYERS } from "../../shared/constants";
 import { ulid } from "../../shared/ids";
-import { parseClientMessage, type ClientMessage, type RoundEndView } from "../../shared/protocol";
+import { findItem, DEFAULT_MOUNT, NO_HAT } from "../../shared/stable";
+import { parseClientMessage, type ClientMessage, type PowerKind, type RoundEndView } from "../../shared/protocol";
 import type { FinishStatus } from "../../shared/scoring";
 import { sanitizeChat, sanitizeNickname } from "../../shared/text-normalize";
 import { charsOf, type TypingConfig } from "../../shared/typing-rules";
 import { computeWpm } from "../../shared/wpm";
 import type { Env } from "../index";
 import {
-  createSlot, emptyRoom, ensureOwner, findSlot, isColorFree, ROUND_HARD_CAP_MS,
+  createSlot, resetForRematch, emptyRoom, SLOT_DEFAULTS, ensureOwner, findSlot, isColorFree, ROUND_HARD_CAP_MS,
   sanitizeSettings, uniqueNickname,
 } from "./room/lobby";
+import { dailyPhrase } from "../lib/daily";
+import { advanceBots, createBot, isRacingBot, planEnd, planRun } from "./room/bots";
+import { usePower } from "./room/powers";
 import { countPhraseUse, pickPhrase } from "./room/phrases";
-import { RoomPersistence, type PersistJob } from "./room/RoomPersistence";
+import { closingJobs } from "./room/closing";
+import { RoomPersistence } from "./room/RoomPersistence";
 import { RoomSockets } from "./room/RoomSockets";
 import { RoomTimers, type TimerKind } from "./room/RoomTimers";
-import { averageWpm, isRoundOver, scoreRound } from "./room/round";
+import { isRoundOver, scoreRound } from "./room/round";
 import type { RoomState, Slot } from "./room/types";
 import { applyFrame, newRun, resetEpoch } from "./room/typing";
 import { countdownView, playerViews, tickView, welcomeView } from "./room/views";
@@ -35,6 +39,9 @@ const RANKED_ARRIVAL_MS = 30_000;
 const RANKED_READY_MS = 4_000;
 const RANKED_BREAK_MS = 10_000;
 
+/** Cada cuánto avanzan los bots. */
+const BOT_STEP_MS = 100;
+
 const ROUND_TIMERS: TimerKind[] = ["gun", "timeLimit", "hardCap", "finishGrace"];
 
 /**
@@ -52,6 +59,7 @@ export class RaceRoom extends DurableObject<Env> {
   /** Hay una ronda eligiendo frase: un segundo «iniciar» no debe crear otra. */
   private starting = false;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private botTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -62,8 +70,11 @@ export class RaceRoom extends DurableObject<Env> {
     // Nada atiende peticiones hasta que el estado está cargado.
     ctx.blockConcurrencyWhile(async () => {
       const saved = await ctx.storage.get<{ room: RoomState; slots: Slot[] }>("state");
-      this.room = saved?.room ?? emptyRoom(Date.now());
-      this.slots = saved?.slots ?? [];
+      // Sobre los valores por defecto: una sala abierta con la versión anterior
+      // no trae los campos nuevos.
+      const blank = emptyRoom(Date.now());
+      this.room = { ...blank, ...saved?.room, settings: { ...blank.settings, ...saved?.room.settings } };
+      this.slots = (saved?.slots ?? []).map((s) => ({ ...SLOT_DEFAULTS, ...s }));
       await this.timers.load();
       await this.persistence.load();
     });
@@ -84,21 +95,31 @@ export class RaceRoom extends DurableObject<Env> {
     // Lo sella el Worker con lo que emparejó el Matchmaker, nunca el cliente.
     const ranked = JSON.parse(request.headers.get("x-ranked") || "null") as RoomState["ranked"];
 
+    const watch = request.headers.get("x-watch") === "1";
+    if (watch && !this.room.roomCode) return Response.json({ error: "room_not_found" }, { status: 404 });
+
     if (!this.room.roomCode) {
       if (!ranked && url.searchParams.get("create") !== "1") {
         return Response.json({ error: "room_not_found" }, { status: 404 });
       }
       this.room.roomCode = url.searchParams.get("room") ?? "";
       this.room.ranked = ranked;
+      if (request.headers.get("x-daily") === "1") {
+        this.room.daily = "";
+        this.room.settings.totalRounds = 1;
+      }
       await this.timers.set("idle", Date.now() + IDLE_CLOSE_MS);
       if (ranked) await this.timers.set("autoStart", Date.now() + RANKED_ARRIVAL_MS);
     }
+    if (watch) return this.admitWatcher();
     if (this.room.ranked && !(who.userId && this.room.ranked.roster.includes(who.userId))) {
       return Response.json({ error: "ranked_no_asignado" }, { status: 403 });
     }
 
     const slot = this.claimSlot(who, sanitizeNickname(request.headers.get("x-auth-name") ?? ""));
     if (!slot) return Response.json({ error: "room_full" }, { status: 409 });
+    slot.mount = findItem("mount", request.headers.get("x-mount"))?.id ?? DEFAULT_MOUNT;
+    slot.hat = findItem("hat", request.headers.get("x-hat"))?.id ?? NO_HAT;
 
     const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
     this.sockets.accept(server, slot);
@@ -112,6 +133,22 @@ export class RaceRoom extends DurableObject<Env> {
 
     this.sockets.send(server, welcomeView(this.room, this.slots, slot));
     this.broadcastPlayers();
+    // El reto del día no tiene a quién esperar.
+    if (this.room.daily !== null) this.ctx.waitUntil(this.startNextRound());
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /** Quien mira recibe lo mismo que los demás, pero no ocupa lugar. */
+  private admitWatcher(): Response {
+    if (this.room.ranked || this.room.daily !== null) {
+      return Response.json({ error: "no_se_puede_mirar" }, { status: 403 });
+    }
+    const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
+    if (!this.sockets.acceptWatcher(server)) {
+      return Response.json({ error: "room_full" }, { status: 409 });
+    }
+    this.sockets.send(server, welcomeView(this.room, this.slots, null));
+    if (this.room.phase === "running") this.sockets.send(server, tickView(this.slots));
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -124,6 +161,10 @@ export class RaceRoom extends DurableObject<Env> {
       return existing;
     }
     if (this.room.phase !== "lobby" || this.starting) return null; // no se entra a mitad de partida
+    const present = this.slots.filter((s) => !s.gone);
+    if (this.room.daily !== null && present.length > 0) return null;
+    // Una persona siempre tiene preferencia sobre un bot.
+    if (present.length >= MAX_PLAYERS) this.removeBot(present.findLast((s) => s.bot !== null)?.slot);
     const slot = createSlot(this.slots, who, nickname);
     if (slot) this.slots.push(slot);
     return slot;
@@ -177,6 +218,12 @@ export class RaceRoom extends DurableObject<Env> {
         // rondas las inicia el servidor.
         if (slot.isOwner && !this.room.ranked) await this.startNextRound();
         return;
+      case "rematch":
+        await this.rematch(slot);
+        return;
+      case "power":
+        this.handlePower(slot, msg.kind);
+        return;
       case "leave":
         await this.handleLeave(slot);
         this.sockets.close(ws, 1000, "leave");
@@ -189,19 +236,26 @@ export class RaceRoom extends DurableObject<Env> {
   /** Cambios que solo valen antes de empezar. */
   private async handleLobby(
     slot: Slot,
-    msg: Extract<ClientMessage, { t: "setName" | "setColor" | "ready" | "settings" }>,
+    msg: Extract<ClientMessage, { t: "setName" | "setColor" | "ready" | "settings" | "addBot" | "removeBot" }>,
   ) {
     if (this.room.phase !== "lobby" || this.starting) return;
 
     if (msg.t === "settings") {
-      if (!slot.isOwner || this.room.ranked) return;
+      if (!slot.isOwner || this.room.ranked || this.room.daily !== null) return;
       this.room.settings = sanitizeSettings({ ...this.room.settings, ...msg.settings });
       await this.save();
       this.sockets.broadcast({ t: "settings", settings: this.room.settings });
       return;
     }
 
-    if (msg.t === "setName") {
+    if (msg.t === "addBot" || msg.t === "removeBot") {
+      if (!slot.isOwner || this.room.ranked || this.room.daily !== null) return;
+      if (msg.t === "removeBot") this.removeBot(msg.slot);
+      else {
+        const bot = createBot(this.slots, msg.level);
+        if (bot) this.slots.push(bot);
+      }
+    } else if (msg.t === "setName") {
       slot.nickname = uniqueNickname(this.slots, sanitizeNickname(msg.name, slot.nickname), slot);
     } else if (msg.t === "setColor") {
       if (!isColorFree(this.slots, msg.color, slot)) return;
@@ -211,6 +265,36 @@ export class RaceRoom extends DurableObject<Env> {
     }
     await this.save();
     this.broadcastPlayers();
+  }
+
+  private removeBot(slot: number | undefined) {
+    this.slots = this.slots.filter((s) => s.slot !== slot || s.bot === null);
+  }
+
+  /** Otra partida con la misma gente y las mismas reglas. */
+  private async rematch(slot: Slot) {
+    if (this.room.phase !== "ended" || this.room.ranked || !slot.isOwner) return;
+    this.slots = resetForRematch(this.room, this.slots);
+    await this.save();
+    for (const s of this.slots) this.sockets.sendTo(s, welcomeView(this.room, this.slots, s));
+    this.sockets.sendToWatchers(welcomeView(this.room, this.slots, null));
+    if (this.room.daily !== null) await this.startNextRound();
+  }
+
+  private handlePower(slot: Slot, kind: PowerKind) {
+    if (this.room.phase !== "running" || !this.room.settings.powers) return;
+    const result = usePower(this.slots, slot, kind, this.elapsed());
+    if (!result) return;
+    const { target, blocked } = result;
+    // El tropiezo cambió su estado oficial: tiene que enterarse ya.
+    if (kind === "mud" && !blocked && target.bot === null) this.correct(target);
+    this.sockets.broadcast({ t: "power", kind, from: slot.slot, to: target.slot, blocked });
+    this.sockets.scheduleTick(() => tickView(this.slots));
+    this.scheduleSave();
+  }
+
+  private elapsed(): number {
+    return Date.now() - (this.room.roundStartAt ?? Infinity);
   }
 
   private handleChat(slot: Slot, raw: string) {
@@ -238,11 +322,12 @@ export class RaceRoom extends DurableObject<Env> {
     if (!run || run.status !== null) return;
     if (msg.epoch !== slot.epoch) return; // iba en vuelo cuando se le corrigió
 
-    const elapsed = Date.now() - (this.room.roundStartAt ?? Infinity);
+    const elapsed = this.elapsed();
     // La alarma de salida puede retrasarse; quien ya puede teclear no debe pagarlo.
     if (this.room.phase === "countdown" && elapsed >= 0) this.openGate();
     if (this.room.phase === "countdown") return this.correct(slot);
     if (this.room.phase !== "running") return;
+    this.paceBots(); // por si el objeto se reinició y perdió su temporizador
 
     const applied = applyFrame(run, this.typingConfig(), msg, elapsed);
     if (run.typing.done) {
@@ -279,7 +364,7 @@ export class RaceRoom extends DurableObject<Env> {
     if (this.starting || (phase !== "lobby" && phase !== "intermission")) return;
     this.starting = true;
     try {
-      const phrase = await pickPhrase(this.env.DB, this.room.settings);
+      const phrase = await this.nextPhrase();
       if (phrase) {
         await this.startRound(phrase);
         await this.closeRoundIfOver(); // todos se habían ido ya
@@ -294,6 +379,14 @@ export class RaceRoom extends DurableObject<Env> {
     } finally {
       this.starting = false;
     }
+  }
+
+  private async nextPhrase(): Promise<{ id: string; text: string } | null> {
+    if (this.room.daily === null) return pickPhrase(this.env.DB, this.room.settings);
+    // Se vuelve a preguntar en cada intento: la sala pudo cruzar la medianoche.
+    const phrase = await dailyPhrase(this.env.DB);
+    if (phrase) this.room.daily = phrase.day;
+    return phrase;
   }
 
   private async startRound(phrase: { id: string; text: string }) {
@@ -317,7 +410,8 @@ export class RaceRoom extends DurableObject<Env> {
 
     for (const slot of this.slots) {
       slot.run = newRun(this.typingConfig());
-      slot.isReady = false;
+      slot.isReady = slot.bot !== null;
+      if (slot.bot) slot.plan = planRun(phrase.text, slot.bot);
       this.bumpEpoch(slot);
       if (slot.left) this.exitRace(slot, "dnf"); // conserva sus puntos, pero no se le espera
     }
@@ -328,6 +422,7 @@ export class RaceRoom extends DurableObject<Env> {
         ? {
             matchId: room.matchId, roomCode: room.roomCode, settings: room.settings,
             seasonId: room.ranked?.seasonId ?? null, playerCount: this.slots.length, startedAt: now,
+            solo: room.daily !== null,
           }
         : null,
       round: {
@@ -344,6 +439,7 @@ export class RaceRoom extends DurableObject<Env> {
     await this.save();
 
     for (const slot of this.slots) this.sockets.sendTo(slot, countdownView(room, slot));
+    this.sockets.sendToWatchers(countdownView(room, null));
 
     // Fuera del camino caliente: la cuenta atrás no espera a D1.
     this.ctx.waitUntil(this.flush());
@@ -355,22 +451,47 @@ export class RaceRoom extends DurableObject<Env> {
     this.scheduleSave();
     // Sin este tick, quien no teclea nunca se entera de que la ronda empezó.
     this.sockets.scheduleTick(() => tickView(this.slots));
+    this.paceBots();
+  }
+
+  /**
+   * Hace avanzar a los bots mientras dure la ronda. Sus tiempos están en su
+   * plan, así que perder este temporizador retrasa la animación, no el resultado.
+   */
+  private paceBots() {
+    if (this.botTimer !== null || !this.slots.some(isRacingBot)) return;
+    this.botTimer = setTimeout(() => {
+      this.botTimer = null;
+      if (this.room.phase !== "running") return;
+      this.moveBots(this.elapsed());
+      this.sockets.scheduleTick(() => tickView(this.slots));
+      this.paceBots();
+    }, BOT_STEP_MS);
+  }
+
+  private moveBots(elapsed: number) {
+    for (const bot of advanceBots(this.slots, elapsed)) this.stampFinish(bot, planEnd(bot));
   }
 
   /** El sello de llegada lo pone el servidor, con SU reloj, para todos por igual. */
   private async finish(slot: Slot, elapsed: number) {
+    this.moveBots(elapsed); // los que ya habían llegado, antes que esta persona
+    this.stampFinish(slot, Math.max(0, elapsed));
+
+    // Un bot rápido no puede dejar sin tiempo a quien va despacio.
+    const people = this.slots.filter((s) => s.bot === null && s.run?.status === "finished").length;
+    if (people === 1) await this.timers.set("finishGrace", Date.now() + FINISH_GRACE_MS);
+  }
+
+  private stampFinish(slot: Slot, finishMs: number) {
     const run = slot.run!;
     run.status = "finished";
     run.finishSeq = ++this.room.seq;
-    run.finishMs = Math.max(0, elapsed);
-
-    const arrived = this.slots.filter((s) => s.run?.status === "finished").length;
-    if (arrived === 1) await this.timers.set("finishGrace", Date.now() + FINISH_GRACE_MS);
-
+    run.finishMs = finishMs;
     this.sockets.broadcast({
       t: "finished",
       slot: slot.slot,
-      rank: arrived,
+      rank: this.slots.filter((s) => s.run?.status === "finished").length,
       finishMs: run.finishMs,
       wpm: computeWpm(charsOf(this.room.text ?? "").length, run.finishMs),
     });
@@ -394,13 +515,17 @@ export class RaceRoom extends DurableObject<Env> {
   private async closeRound() {
     const { room } = this;
     if (room.phase !== "running" && room.phase !== "countdown") return;
+    // Con todas las personas fuera, los bots corren lo que les falta de golpe.
+    // Si cerró el reloj, se quedan donde iban.
+    const limit = room.settings.timeLimitSeconds * 1000 || ROUND_HARD_CAP_MS;
+    this.moveBots(isRoundOver(this.slots) ? limit : Math.min(limit, Math.max(0, this.elapsed())));
     room.phase = "scoring";
 
     const end = scoreRound(room, this.slots);
     room.lastRound = end;
     room.phase = end.hasNextRound ? "intermission" : "ended";
 
-    await this.persistence.enqueue(...this.closingJobs(end));
+    await this.persistence.enqueue(...closingJobs(room, this.slots, end));
     await this.timers.clear(...ROUND_TIMERS);
     if (room.ranked && end.hasNextRound) {
       await this.timers.set("autoStart", Date.now() + RANKED_BREAK_MS);
@@ -409,53 +534,6 @@ export class RaceRoom extends DurableObject<Env> {
 
     this.sockets.broadcast({ t: "roundEnd", ...end });
     this.ctx.waitUntil(this.flush());
-  }
-
-  /** Copia de todo lo que D1 necesita, antes de que otra ronda lo pise. */
-  private closingJobs(end: RoundEndView): PersistJob[] {
-    const { room } = this;
-    const now = Date.now();
-    const racers = this.slots.filter((s) => s.run !== null);
-    const players = racers.map((s) => ({ slot: s.slot, userId: s.userId, nickname: s.nickname }));
-
-    const ghosts = racers.flatMap((s) => {
-      const result = end.results.find((r) => r.slot === s.slot);
-      if (!s.userId || result?.status !== "finished") return [];
-      return [{
-        id: ulid(now),
-        userId: s.userId,
-        phraseId: room.phraseId!,
-        lang: room.settings.lang,
-        difficulty: room.settings.difficulty,
-        wpm: result.wpm,
-        accuracy: result.accuracy,
-        errors: result.errors,
-        run: runFromKeystrokes(s.run!.charTimes, s.run!.errorLog),
-      }];
-    });
-
-    const jobs: PersistJob[] = [{
-      kind: "roundEnd",
-      now,
-      ghosts,
-      round: {
-        roundId: room.roundId!, charsTotal: charsOf(room.text ?? "").length,
-        results: end.results, players,
-      },
-    }];
-    if (!end.hasNextRound) {
-      jobs.push({
-        kind: "matchEnd",
-        match: {
-          matchId: room.matchId!,
-          seasonId: room.ranked?.seasonId ?? null,
-          standings: end.standings,
-          players: racers.map((s, i) => ({ ...players[i]!, avgWpm: averageWpm(s) })),
-          now,
-        },
-      });
-    }
-    return jobs;
   }
 
   /**
@@ -554,6 +632,8 @@ export class RaceRoom extends DurableObject<Env> {
     this.timers.reset();
     if (this.saveTimer !== null) clearTimeout(this.saveTimer);
     this.saveTimer = null;
+    if (this.botTimer !== null) clearTimeout(this.botTimer);
+    this.botTimer = null;
     this.sockets.closeAll(1000, "cerrada");
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();

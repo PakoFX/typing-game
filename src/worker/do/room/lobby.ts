@@ -1,5 +1,6 @@
 import { MAX_PLAYERS } from "../../../shared/constants";
 import { DEFAULT_SETTINGS, type RoomSettings } from "../../../shared/protocol";
+import { DEFAULT_MOUNT, NO_HAT } from "../../../shared/stable";
 import type { RoomState, Slot } from "./types";
 
 /** Reglas de la sala: quién entra, con qué nombre y color, y quién manda. */
@@ -25,11 +26,14 @@ export function emptyRoom(now: number): RoomState {
     matchId: null,
     roundId: null,
     ranked: null,
+    daily: null,
     history: [],
     standings: [],
     lastRound: null,
   };
 }
+
+export const SLOT_DEFAULTS = { mount: DEFAULT_MOUNT, hat: NO_HAT, bot: null, plan: [] as number[] };
 
 export interface Identity {
   userId: string | null;
@@ -66,6 +70,7 @@ export function createSlot(slots: readonly Slot[], who: Identity, nickname: stri
     left: false,
     run: null,
     wpms: [],
+    ...SLOT_DEFAULTS,
   };
 }
 
@@ -88,7 +93,7 @@ export function isColorFree(slots: readonly Slot[], color: string, self: Slot): 
  * rondas nadie más podía iniciar la siguiente.
  */
 export function ensureOwner(slots: Slot[]): boolean {
-  const present = slots.filter((s) => !s.gone && !s.left);
+  const present = slots.filter((s) => !s.gone && !s.left && s.bot === null);
   if (present.length === 0 || present.some((s) => s.isOwner)) return false;
   for (const s of slots) s.isOwner = false;
   (present.find((s) => s.connected) ?? present[0]!).isOwner = true;
@@ -106,5 +111,18 @@ export function sanitizeSettings(s: RoomSettings): RoomSettings {
       : "historia",
     difficulty: ["facil", "normal", "dificil"].includes(s.difficulty) ? s.difficulty : "normal",
     mode: ["normal", "sudden_death", "vidas"].includes(s.mode) ? s.mode : "normal",
+    powers: s.powers === true,
   };
+}
+
+/** Deja la sala como recién abierta, con la gente que sigue en ella. */
+export function resetForRematch(room: RoomState, slots: readonly Slot[]): Slot[] {
+  Object.assign(room, {
+    phase: "lobby", round: 0, seq: 0, roundStartAt: null, phraseId: null, text: null,
+    matchId: null, roundId: null, history: [], standings: [], lastRound: null,
+  } satisfies Partial<RoomState>);
+  const staying = slots.filter((s) => !s.gone && !s.left);
+  for (const s of staying) Object.assign(s, { run: null, wpms: [], plan: [], isReady: s.bot !== null });
+  ensureOwner(staying);
+  return staying;
 }

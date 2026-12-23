@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 import useSWR from "swr";
 import type { View } from "../App";
+import type { RoomEntry } from "../engine/RaceSocket";
 import { Retry } from "../components/Retry";
 import { Credits } from "../components/Credits";
 import { Silks } from "../components/Silks";
-import { HorseIcon, Trophy, Warning } from "../components/icons";
+import { Flag, HorseIcon, Trophy, Warning } from "../components/icons";
 import { fetcher, post } from "../lib/api";
 import {
-  copyToClipboard, readEntryParams, referralUrl, rememberReferrer, storedReferrer,
+  clearEntryParams, copyToClipboard, readEntryParams, referralUrl, rememberReferrer, storedReferrer,
 } from "../lib/links";
 
 export interface Me {
@@ -17,10 +18,19 @@ export interface Me {
 }
 
 export function Home({ onEnter, onNavigate }: {
-  onEnter: (roomCode: string, name: string, create: boolean) => void;
+  onEnter: (entry: RoomEntry) => void;
   onNavigate: (view: View) => void;
 }) {
   const { data: me, mutate, error } = useSWR<Me>("/api/auth/me", fetcher<Me>);
+
+  // Enlaces que llevan directo a otra pantalla.
+  useEffect(() => {
+    const { watchCode, daily } = readEntryParams();
+    if (!watchCode && !daily) return;
+    clearEntryParams();
+    if (watchCode) onEnter({ roomCode: watchCode, name: "", create: false, watch: true });
+    else onNavigate("daily");
+  }, []);
 
   return (
     <div className="home">
@@ -36,13 +46,19 @@ export function Home({ onEnter, onNavigate }: {
       <section className="panel">
         <div className="card-title"><h2>Otras pruebas</h2></div>
         <div className="row" style={{ marginTop: 0 }}>
+          <button className="btn" onClick={() => onNavigate("daily")}>
+            <Flag size={15} weight="fill" /> Reto del día
+          </button>
           <button className="btn btn-ghost" onClick={() => onNavigate("solo")}>Contrarreloj</button>
           <button className="btn btn-ghost" onClick={() => onNavigate("ranked")}>
             <Trophy size={15} weight="fill" /> Ranked
           </button>
           <button className="btn btn-ghost" onClick={() => onNavigate("boards")}>Clasificaciones</button>
           {me?.user && (
-            <button className="btn btn-ghost" onClick={() => onNavigate("profile")}>Mi ficha</button>
+            <>
+              <button className="btn btn-ghost" onClick={() => onNavigate("stable")}>Establo</button>
+              <button className="btn btn-ghost" onClick={() => onNavigate("profile")}>Mi ficha</button>
+            </>
           )}
         </div>
       </section>
@@ -55,7 +71,7 @@ export function Home({ onEnter, onNavigate }: {
 
 function RoomEntryForm({ me, onEnter }: {
   me?: Me;
-  onEnter: (roomCode: string, name: string, create: boolean) => void;
+  onEnter: (entry: RoomEntry) => void;
 }) {
   const [nickname, setNickname] = useState("");
   const [joinCode, setJoinCode] = useState("");
@@ -75,18 +91,18 @@ function RoomEntryForm({ me, onEnter }: {
     if (!displayName) return setRoomError("Ponte un nombre antes de salir a la pista.");
     try {
       const { roomCode } = await post<{ roomCode: string }>("/api/rooms", {});
-      onEnter(roomCode, displayName, true);
+      onEnter({ roomCode, name: displayName, create: true });
     } catch (err) {
       setRoomError((err as Error).message);
     }
   }
 
-  function joinRoom() {
+  function joinRoom(watch = false) {
     setRoomError(null);
-    if (!displayName) return setRoomError("Ponte un nombre antes de salir a la pista.");
-    const code = joinCode.trim().toUpperCase();
-    if (!/^[A-Z0-9]{6}$/.test(code)) return setRoomError("El código de sala son 6 caracteres.");
-    onEnter(code, displayName, false);
+    if (!displayName && !watch) return setRoomError("Ponte un nombre antes de salir a la pista.");
+    const roomCode = joinCode.trim().toUpperCase();
+    if (!/^[A-Z0-9]{6}$/.test(roomCode)) return setRoomError("El código de sala son 6 caracteres.");
+    onEnter({ roomCode, name: displayName, create: false, watch });
   }
 
   return (
@@ -112,7 +128,8 @@ function RoomEntryForm({ me, onEnter }: {
                value={joinCode}
                onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
                onKeyDown={(e) => e.key === "Enter" && joinRoom()} />
-        <button className="btn" onClick={joinRoom}>Entrar</button>
+        <button className="btn" onClick={() => joinRoom()}>Entrar</button>
+        <button className="btn btn-ghost" onClick={() => joinRoom(true)}>Mirar</button>
       </div>
 
       {roomError && <p className="error"><Warning size={15} weight="fill" /> {roomError}</p>}
