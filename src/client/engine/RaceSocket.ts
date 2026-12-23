@@ -1,55 +1,61 @@
-import type { ClientMessage, ServerMessage } from "../../shared/protocol";
+import {
+  CLOSE_FLOOD, CLOSE_REPLACED, PROTOCOL_VERSION, type ClientMessage, type ServerMessage,
+} from "../../shared/protocol";
 
-export type SocketStatus = "connecting" | "open" | "closed" | "error";
+export type SocketStatus = "connecting" | "reconnecting" | "open" | "closed";
 
-export interface RaceSocketOptions {
+export interface RoomEntry {
   roomCode: string;
   name: string;
   create: boolean;
-  /** El servidor vuelve a comprobarlo; esto solo dice a qué sala se entra. */
   ranked?: boolean;
+}
+
+interface RaceSocketOptions extends RoomEntry {
   onMessage: (msg: ServerMessage) => void;
   onStatus: (status: SocketStatus, detail?: string) => void;
 }
 
-const PING_INTERVAL_MS = 5000;
+const RETRIES = [500, 1000, 2000, 4000, 8000, 8000];
 
-/**
- * Transporte al Durable Object. Además de enviar y recibir, mide el desfase de
- * reloj contra el servidor: el cliente NUNCA usa su hora de pared para nada que
- * importe, solo para pintar la cuenta atrás en el instante correcto.
- */
 export class RaceSocket {
   private ws: WebSocket | null = null;
-  private opts: RaceSocketOptions;
-  private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private pingTimer?: ReturnType<typeof setInterval>;
+  private retryTimer?: ReturnType<typeof setTimeout>;
+  private attempt = 0;
   private pingSeq = 0;
-
-  /** serverTime - clientTime, estimado con el RTT más bajo visto. */
   private clockOffset = 0;
   private bestRtt = Infinity;
+  private welcomed = false;
+  private epoch?: number;
 
-  constructor(opts: RaceSocketOptions) {
-    this.opts = opts;
-  }
+  constructor(private opts: RaceSocketOptions) {}
 
   connect() {
+    this.close();
+    this.attempt = 0;
+    this.opts.onStatus("connecting");
+    this.open(this.opts.create);
+  }
+
+  private open(create: boolean) {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const params = new URLSearchParams({ room: this.opts.roomCode, name: this.opts.name });
-    if (this.opts.create) params.set("create", "1");
+    if (create) params.set("create", "1");
     if (this.opts.ranked) params.set("ranked", "1");
 
-    this.opts.onStatus("connecting");
     const ws = new WebSocket(`${proto}//${location.host}/ws/room?${params}`);
     this.ws = ws;
+    this.bestRtt = Infinity;
 
     ws.addEventListener("open", () => {
-      this.opts.onStatus("open");
+      if (this.ws !== ws) return;
       this.ping();
-      this.pingTimer = setInterval(() => this.ping(), PING_INTERVAL_MS);
+      this.pingTimer = setInterval(() => this.ping(), 5000);
     });
 
     ws.addEventListener("message", (e) => {
+      if (this.ws !== ws) return;
       let msg: ServerMessage;
       try {
         msg = JSON.parse(e.data);
@@ -57,57 +63,88 @@ export class RaceSocket {
         return;
       }
       if (msg.t === "pong") {
-        this.onPong(msg.tc, msg.ts);
+        const now = performance.now();
+        const rtt = now - msg.tc;
+        if (rtt < this.bestRtt) {
+          this.bestRtt = rtt;
+          this.clockOffset = msg.ts + rtt / 2 - now;
+        }
         return;
       }
+      if (msg.t === "roomClosed") {
+        this.close();
+        this.opts.onStatus("closed", `Sala cerrada: ${msg.reason}`);
+        return;
+      }
+      if (msg.t === "welcome") {
+        if (msg.version !== PROTOCOL_VERSION) {
+          this.close();
+          this.opts.onStatus("closed", "Versión incompatible. Recarga la página.");
+          return;
+        }
+        this.welcomed = true;
+        this.attempt = 0;
+        this.epoch = msg.race?.epoch;
+      }
+      if (msg.t === "countdown" || msg.t === "welcome") {
+        if (this.bestRtt === Infinity) this.clockOffset = msg.serverTime - performance.now();
+      }
+      if (msg.t === "correction" || msg.t === "countdown") this.epoch = msg.epoch;
+      if (msg.t === "roundEnd") this.epoch = undefined;
       this.opts.onMessage(msg);
     });
 
-    ws.addEventListener("close", (e) => {
-      this.stopPing();
-      this.opts.onStatus("closed", e.reason);
+    ws.addEventListener("error", () => {
+      if (this.ws !== ws) return;
+      // El evento close posterior trae el código que decide el reintento.
+      this.welcomed = false;
+      this.opts.onStatus("reconnecting");
     });
 
-    ws.addEventListener("error", () => {
-      this.stopPing();
-      this.opts.onStatus("error");
+    ws.addEventListener("close", (e) => {
+      if (this.ws !== ws) return;
+      this.release();
+      const delay = RETRIES[this.attempt];
+      if (e.code === CLOSE_REPLACED || e.code === CLOSE_FLOOD || e.code === 1000 || delay === undefined) {
+        const reason = e.code === CLOSE_REPLACED ? "Otra pestaña tomó tu lugar."
+          : e.code === CLOSE_FLOOD ? "Demasiados mensajes." : e.reason || "Conexión cerrada.";
+        this.opts.onStatus("closed", reason);
+        return;
+      }
+      this.attempt++;
+      this.opts.onStatus("reconnecting");
+      this.retryTimer = setTimeout(() => this.open(false), delay);
     });
   }
 
   private ping() {
-    this.send({ t: "ping", n: ++this.pingSeq, tc: Date.now() });
+    this.send({ t: "ping", n: ++this.pingSeq, tc: performance.now() });
   }
 
-  private stopPing() {
-    if (this.pingTimer !== null) clearInterval(this.pingTimer);
-    this.pingTimer = null;
+  serverNow() {
+    return performance.now() + this.clockOffset;
   }
 
-  /**
-   * Se queda con el desfase medido en el ping de MENOR ida y vuelta: es la
-   * muestra menos contaminada por encolamiento de red.
-   */
-  private onPong(sentAt: number, serverTime: number) {
-    const now = Date.now();
-    const rtt = now - sentAt;
-    if (rtt < this.bestRtt) {
-      this.bestRtt = rtt;
-      this.clockOffset = serverTime + rtt / 2 - now;
-    }
-  }
-
-  /** Hora del servidor estimada, para saber cuándo cae la salida. */
-  serverNow(): number {
-    return Date.now() + this.clockOffset;
+  canType(epoch: number) {
+    return this.welcomed && this.epoch === epoch && this.ws?.readyState === WebSocket.OPEN;
   }
 
   send(msg: ClientMessage) {
+    if (msg.t === "keys" && !this.canType(msg.epoch)) return;
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
   }
 
-  close() {
-    this.stopPing();
-    this.ws?.close();
+  private release() {
+    clearInterval(this.pingTimer);
+    clearTimeout(this.retryTimer);
     this.ws = null;
+    this.welcomed = false;
+    this.epoch = undefined;
+  }
+
+  close() {
+    const ws = this.ws;
+    this.release();
+    ws?.close();
   }
 }

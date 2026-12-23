@@ -1,4 +1,4 @@
-import AudioEngine from "./audio.js";
+import AudioEngine from "./audio";
 
 /**
  * Game feel: sonido y respuesta física.
@@ -11,13 +11,18 @@ import AudioEngine from "./audio.js";
 let armado = false;
 let silencio = false;
 
-export function armarAudio() {
-  if (armado) return;
-  armado = true;
+let iniciando = false;
+
+export async function armarAudio() {
+  if (armado || iniciando) return;
+  iniciando = true;
   try {
-    AudioEngine.init();
+    armado = await AudioEngine.init();
   } catch {
-    silencio = true; // sin audio el juego sigue: nunca es un error visible
+    // El navegador puede exigir otro gesto para reanudar el contexto.
+    armado = false;
+  } finally {
+    iniciando = false;
   }
 }
 
@@ -52,6 +57,7 @@ export const feel = {
  * cualquier cosa deja de significar nada.
  */
 export function sacudir(ms = 220) {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   const el = document.body;
   el.style.animation = `none`;
   // Forzar reflow para poder relanzar la misma animación.
