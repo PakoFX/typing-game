@@ -1,6 +1,6 @@
 import { useState } from "react";
 import useSWR from "swr";
-import { NO_HAT, STABLE, isUnlocked, type StableItem, type StableStat, type StableStats } from "../../shared/stable";
+import { NO_HAT, isUnlocked, shelfOf, type StableItem, type StableStat, type StableStats } from "../../shared/stable";
 import { fetcher, post } from "../lib/api";
 import { stableImage } from "../lib/hats";
 import { Retry } from "./Retry";
@@ -56,17 +56,19 @@ export function Wardrobe({ wardrobe, className }: {
 function Shelf({ title, kind, data, onWear, className }: {
   title: string; kind: StableItem["kind"]; data: StableData; onWear: (item: StableItem) => void; className?: string;
 }) {
+  const items = shelfOf(kind, data.stats);
+  const won = items.filter((item) => isUnlocked(item, data.stats)).length;
   return (
     <section className={className}>
-      <div className="panel-head"><h3>{title}</h3></div>
+      <div className="panel-head"><h3>{title} <span className="muted">{won}/{items.length}</span></h3></div>
       <div className="shelf">
-        {STABLE.filter((item) => item.kind === kind).map((item) => {
+        {items.map((item) => {
           const open = isUnlocked(item, data.stats);
           return (
             <button key={item.id} className={`shelf-item${data[kind] === item.id ? " on" : ""}`}
               disabled={!open} aria-pressed={data[kind] === item.id} onClick={() => onWear(item)}>
               <span className="shelf-emoji" aria-hidden="true">
-                {item.id === NO_HAT ? "—" : <img src={stableImage(item.id)} alt="" />}
+                {item.id === NO_HAT ? "—" : <img src={stableImage(item.id)} alt="" loading="lazy" />}
               </span>
               <span>{item.name}</span>
               {!open && item.need && (

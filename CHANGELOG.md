@@ -2,6 +2,11 @@
 
 La versión vigente aparece al pie de la página y sale de `package.json`. El primer número cambia con una reescritura, el segundo con funciones nuevas y el tercero con correcciones.
 
+## 1.7.0
+
+- El establo crece a 111 monturas y 14 sombreros y adornos, cada uno con su reto. Perro, gato y pollito son de todos desde el principio.
+- Primero aparece lo que ya ganaste y luego lo que tienes más cerca.
+
 ## 1.6.2
 
 - En la sala puedes cambiar de personaje y sombrero sin volver al menú, y todos ven el de cada quien.

@@ -96,3 +96,5 @@
 .skins .row-label { gap: 10px; }
 .dresser { margin-top: 14px; }
 .dresser .panel-head h3 { font-size: 1.05rem; }
+/* Son más de cien: en la sala se recorren aquí, sin empujar las reglas. */
+.dresser .shelf { max-height: 344px; overflow-y: auto; overscroll-behavior: contain; padding: 3px; }

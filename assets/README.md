@@ -19,4 +19,6 @@ libopenmpt.js en vez de reencodearlo mejor.
 
 ## `public/establo/*.svg`
 Monturas y sombreros de [Noto Emoji](https://github.com/googlefonts/noto-emoji)
-(`2D/svg`), de Google, con licencia Apache 2.0. Sin cambios.
+(`2D/svg`), de Google, con licencia Apache 2.0. Los más
+pesados (`koala`, `cachalote`, `panda`, `ballena`, `oso-polar`, `liston` y
+`lagartija`) se optimizaron con `svgo --precision 2`; los demás van sin cambios.
