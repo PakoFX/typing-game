@@ -238,6 +238,19 @@ describe("poderes", () => {
     expect(await inside(code, (r) => r.slots[0]!.run!.charge)).toBe(true);
   });
 
+  test.each([[true, 9000], [false, 3500]])("con poderes=%s la primera salida espera %i ms; la segunda, lo normal", async (powers, wait) => {
+    const { ana } = await race(powers);
+    const first = ana.last("countdown")!;
+    expect(first.startAt - first.serverTime).toBeGreaterThan(wait - 500);
+    expect(first.startAt - first.serverTime).toBeLessThanOrEqual(wait);
+    await inside(code, (r) => r.onTimer("hardCap"));
+    await ana.wait("roundEnd");
+    const seen = ana.inbox.length;
+    ana.send({ t: "start" });
+    const second = await ana.wait("countdown", seen);
+    expect(second.startAt - second.serverTime).toBeLessThanOrEqual(3500);
+  });
+
   test("con los poderes apagados no hacen nada", async () => {
     const { ana } = await race(false);
     ana.send({ t: "power", kind: "mud" });

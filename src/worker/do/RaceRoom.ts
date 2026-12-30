@@ -26,6 +26,8 @@ import { applyFrame, newRun, resetEpoch } from "./room/typing";
 import { countdownView, playerViews, tickView, welcomeView } from "./room/views";
 
 const COUNTDOWN_MS = 3500;
+/** La primera salida con poderes da tiempo de leer qué hace cada uno. */
+const GUIDE_COUNTDOWN_MS = 9000;
 /** Cuánto se espera a un desconectado antes de darlo por perdido. */
 const LOBBY_GRACE_MS = 45_000;
 const RACE_GRACE_MS = 15_000; // en carrera no se le espera, pero su rival aún no gana
@@ -427,8 +429,8 @@ export class RaceRoom extends DurableObject<Env> {
 
     const { room } = this;
     const now = Date.now();
-    const startAt = now + COUNTDOWN_MS;
     const isFirst = room.phase === "lobby";
+    const startAt = now + (isFirst && room.settings.powers ? GUIDE_COUNTDOWN_MS : COUNTDOWN_MS);
 
     room.round += 1;
     room.seq = 0;

@@ -30,7 +30,8 @@
 
 /* Sin teclado físico no hay Tab ni Esc: al chat se entra tocándolo. */
 @media (hover: none) and (pointer: coarse) {
-  .typing-hint, .power kbd { display: none; }
+  .typing-hint, .power kbd, .power-how kbd { display: none; }
+  .power-how span { display: inline; }
 }
 
 /* Los efectos son sabor, no información: quien pide menos movimiento no los ve. */

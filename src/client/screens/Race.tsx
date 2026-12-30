@@ -5,6 +5,7 @@ import { computeWpm } from "../../shared/wpm";
 import { Chat } from "../components/Chat";
 import { Phrase } from "../components/Phrase";
 import { Track } from "../components/Track";
+import { PowerGuide } from "../components/PowerGuide";
 import { PowerHit } from "../components/PowerHit";
 import { PowerBar } from "../components/PowerBar";
 import { rivalMarkers } from "../lib/markers";
@@ -27,6 +28,7 @@ export function Race({ room, round, official, onGiveUp, onLeave }: Props) {
     useRaceClock(round.startAt, room.serverNow, room.settings.timeLimitSeconds);
   const { hiddenRef, chatRef, typing, hit, flash, mode, focusTyping, focusChat, sendChat } =
     useRaceInput(room, round, official, running, elapsed);
+  const guide = room.settings.powers && round.round === 1;
   const lanePower = useRecentPower(room.power, 2500);
   const maxLives = room.settings.mode === "vidas" ? round.lives : 0;
   const markers = useMemo(() => rivalMarkers(room), [room.tick, room.players, room.mySlot]);
@@ -60,9 +62,12 @@ export function Race({ room, round, official, onGiveUp, onLeave }: Props) {
       </header>
 
       {countdown !== null && (
-        <div className="countdown" role="status" aria-live="assertive">
-          <div className="countdown-num" key={countdown}>{countdown}</div>
-          <div className="countdown-label">En los cajones</div>
+        <div className={`countdown${guide ? " countdown-guide" : ""}`}>
+          {guide && <PowerGuide />}
+          <div className="countdown-gate" role="status" aria-live="assertive">
+            <div className="countdown-num" key={countdown}>{countdown}</div>
+            <div className="countdown-label">En los cajones</div>
+          </div>
         </div>
       )}
 
