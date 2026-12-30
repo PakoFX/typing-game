@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef } from "react";
 import type { PlayerView, TickPlayer } from "../../shared/protocol";
-import { Crown, Fire, Flag, HorseIcon, Lives, Robot, Shield, Skull } from "./icons";
+import type { RoomModel } from "../state/useRoomConnection";
+import { Crown, Drop, Fire, Flag, HorseIcon, Lives, Robot, Shield, Skull } from "./icons";
 import { SaddleNumber, Silks } from "./Silks";
 
 interface TrackProps {
@@ -9,9 +10,11 @@ interface TrackProps {
   textLength: number;
   mySlot: number;
   maxLives: number;
+  /** Poder recién usado: se señala en el carril de quien lo recibió. */
+  power: RoomModel["power"];
 }
 
-export const Track = memo(function Track({ players, tick, textLength, mySlot, maxLives }: TrackProps) {
+export const Track = memo(function Track({ players, tick, textLength, mySlot, maxLives, power }: TrackProps) {
   const laneRefs = useRef(new Map<number, HTMLDivElement>());
 
   useEffect(() => {
@@ -28,8 +31,9 @@ export const Track = memo(function Track({ players, tick, textLength, mySlot, ma
       {players.map((p) => {
         const t = tick.get(p.slot);
         const eliminated = t?.done && (t?.index ?? 0) < textLength;
+        const mud = power?.kind === "mud" && power.to === p.slot ? power : null;
         return (
-          <div key={p.slot} className={`lane${p.slot === mySlot ? " lane-mine" : ""}`}>
+          <div key={p.slot} className={`lane${p.slot === mySlot ? " lane-mine" : ""}${mud && !mud.blocked ? " lane-mud" : ""}`}>
             {/* Dorsal, colores de cuadra y nombre: el orden del programa. */}
             <div className="lane-id">
               <SaddleNumber slot={p.slot} color={p.color} />
@@ -45,6 +49,13 @@ export const Track = memo(function Track({ players, tick, textLength, mySlot, ma
 
             <div className="lane-strip">
               <div className="lane-finish" aria-hidden="true" />
+              {mud && (
+                <span className={`lane-hit${mud.blocked ? " lane-hit-blocked" : ""}${
+                  (t?.index ?? 0) < textLength / 2 ? " lane-hit-right" : ""}`} aria-hidden="true">
+                  {mud.blocked ? <Shield size={13} weight="fill" /> : <Drop size={13} weight="fill" />}
+                  <span>{mud.blocked ? "Escudo" : `Lodo de ${players.find((q) => q.slot === mud.from)?.nickname ?? "alguien"}`}</span>
+                </span>
+              )}
               <div
                 className={`lane-horse${t?.state === "nitro" ? " nitro" : ""}${
                   t?.state === "tripped" ? " tripped" : ""

@@ -19,7 +19,8 @@ interface RaceSocketOptions extends RoomEntry {
   onStatus: (status: SocketStatus, detail?: string) => void;
 }
 
-const RETRIES = [500, 1000, 2000, 4000, 8000, 8000];
+/** Se puede volver mientras la carrera siga: se insiste cerca de dos minutos. */
+const RETRIES = [500, 1000, 2000, 4000, ...Array<number>(14).fill(8000)];
 
 export class RaceSocket {
   private ws: WebSocket | null = null;

@@ -3,7 +3,7 @@ import { roomCode } from "../../shared/ids";
 import type { QueueStatus } from "../../shared/protocol";
 import type { Env } from "../index";
 import { ensureSeason } from "../jobs/seasons";
-import { ABSENT_MS, pickGroup, type Waiting } from "./matchmaking";
+import { ABSENT_MS, pairAt, pickGroup, type Waiting } from "./matchmaking";
 
 const TICK_MS = 3_000;
 /** Una partida de 3 rondas no dura más; pasado esto la asignación caduca sola. */
@@ -111,9 +111,13 @@ export class Matchmaker extends DurableObject<Env> {
 
   private view(userId: string, now: number): QueueStatus {
     const match = this.matchOf(userId, now);
-    if (match) return { status: "matched", roomCode: match.code, waiting: 0 };
+    if (match) return { status: "matched", roomCode: match.code, waiting: 0, pairInMs: null };
     const queued = this.queue.some((w) => w.userId === userId);
-    return { status: queued ? "queued" : "idle", roomCode: null, waiting: this.queue.length };
+    const pair = queued ? pairAt(this.queue) : null;
+    return {
+      status: queued ? "queued" : "idle", roomCode: null, waiting: this.queue.length,
+      pairInMs: pair && Math.max(0, pair - now),
+    };
   }
 
   private async save() {
@@ -121,7 +125,10 @@ export class Matchmaker extends DurableObject<Env> {
     // Con la cola vacía no hay nada que vigilar.
     if (this.queue.length === 0) await this.ctx.storage.deleteAlarm();
     else if ((await this.ctx.storage.getAlarm()) === null) {
-      await this.ctx.storage.setAlarm(Date.now() + TICK_MS);
+      // Si antes se cumple la espera, se revisa en ese momento: hay un contador a la vista.
+      const now = Date.now();
+      const pair = pairAt(this.queue)!;
+      await this.ctx.storage.setAlarm(pair > now ? Math.min(pair, now + TICK_MS) : now + TICK_MS);
     }
   }
 }

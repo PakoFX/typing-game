@@ -16,3 +16,7 @@ ffmpeg -i assets/m72_-_moonchild.it -c:a libmp3lame -b:a 80k -ar 44100 -ac 2 \
 El módulo se conserva porque bucla exacto y pesa 12 veces menos: si algún día
 el bucle audible del ogg molesta, la vía es reproducirlo tal cual con
 libopenmpt.js en vez de reencodearlo mejor.
+
+## `public/establo/*.svg`
+Monturas y sombreros de [Noto Emoji](https://github.com/googlefonts/noto-emoji)
+(`2D/svg`), de Google, con licencia Apache 2.0. Sin cambios.

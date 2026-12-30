@@ -116,33 +116,76 @@ describe("conexión", () => {
     expect(again.closed).toBeNull();
   });
 
-  test("a quien no vuelve se le da por perdido y la ronda cierra", async () => {
-    const { players: [ana, beto], cds, text } = await start("Ana", "Beto");
+  /** Pasa el margen de reconexión de quien esté fuera. */
+  const expireGrace = () => inside(code, async (r) => {
+    for (const s of r.slots) if (s.disconnectedAt !== null) s.disconnectedAt = Date.now() - 60_000;
+    await r.onTimer("grace");
+  });
+
+  test("a un desconectado no se le espera para cerrar la ronda", async () => {
+    const { players: [ana, beto, caro], cds, text } = await start("Ana", "Beto", "Caro");
     await openGate(code);
     beto!.ws.close();
     await until(() => ana!.last("players")?.players[1]?.connected === false, "desconexión");
     ana!.type(text, cds[0]!.epoch);
     await ana!.wait("finished");
-    expect(ana!.last("roundEnd")).toBeUndefined(); // sigue en su margen
-
-    await inside(code, async (r) => {
-      r.slots[1]!.disconnectedAt = Date.now() - 60_000;
-      await r.onTimer("grace");
-    });
+    expect(ana!.last("roundEnd")).toBeUndefined(); // Caro sigue corriendo
+    caro!.type(text, cds[2]!.epoch);
     const end = await ana!.wait("roundEnd");
-    expect(end.results.map((r) => r.status)).toEqual(["finished", "disconnected"]);
+    expect(end.results.map((r) => r.status)).toEqual(["finished", "finished", "disconnected"]);
+    expect(end).toMatchObject({ hasNextRound: true });
+    expect(ana!.last("players")!.players).toHaveLength(3); // sigue en el marcador
   });
 
-  test("quien vuelve tarde ve que ya quedó fuera de la ronda", async () => {
-    const { players: [, beto] } = await start("Ana", "Beto");
+  test.each(["cerrando la pestaña", "saliendo"])("quien se va %s puede volver tarde y vuelve a contar", async (how) => {
+    const { players: [ana, beto, caro], cds, text } = await start("Ana", "Beto", "Caro");
     await openGate(code);
+    beto!.type(text.slice(0, 5), cds[1]!.epoch);
+    await until(() => ana!.last("tick")?.players[1]?.index === 5, "avance");
+    if (how === "saliendo") beto!.send({ t: "leave" });
+    else beto!.ws.close();
+    await until(() => ana!.last("players")?.players[1]?.connected === false, "salida");
+    await expireGrace();
+    expect(ana!.last("roundEnd")).toBeUndefined();
+
+    const again = await join(code, "Beto");
+    const { race } = again.last("welcome")!;
+    expect(race!.typing).toMatchObject({ index: 5, done: false });
+    ana!.type(text, cds[0]!.epoch);
+    caro!.type(text, cds[2]!.epoch);
+    await until(() => ana!.inbox.filter((m) => m.t === "finished").length === 2, "llegadas");
+    expect(ana!.last("roundEnd")).toBeUndefined(); // ahora sí se le espera
+    again.type(text.slice(5), race!.epoch);
+    const end = await ana!.wait("roundEnd");
+    expect(end.results.every((r) => r.status === "finished")).toBe(true);
+  });
+
+  test("entre dos, un corte breve no regala la partida; si no vuelve, gana quien queda", async () => {
+    const { players: [ana, beto], cds, text } = await start("Ana", "Beto");
+    await openGate(code);
+    beto!.type(text, cds[1]!.epoch);
+    await ana!.wait("finished");
     beto!.ws.close();
-    await until(() => beto!.closed, "cierre");
-    await inside(code, async (r) => {
-      r.slots[1]!.disconnectedAt = Date.now() - 60_000;
-      await r.onTimer("grace");
-    });
-    expect((await join(code, "Beto")).last("welcome")!.race!.typing.done).toBe(true);
+    await until(() => ana!.last("players")?.players[1]?.connected === false, "desconexión");
+    expect(ana!.last("roundEnd")).toBeUndefined();
+    ana!.type(text.slice(0, 3), cds[0]!.epoch);
+
+    await expireGrace();
+    const end = await ana!.wait("roundEnd");
+    expect(end).toMatchObject({ hasNextRound: false, walkover: 0 });
+    // Beto había llegado primero y conserva sus puntos, pero la partida es de Ana.
+    expect(end.standings.map((s) => [s.nickname, s.rank, s.totalPoints])).toEqual([["Ana", 1, 18], ["Beto", 2, 25]]);
+    expect(await inside(code, (r) => r.room.phase)).toBe("ended");
+  });
+
+  test("si la única persona se desconecta, tiene su margen para volver", async () => {
+    const { players: [ana], cds, text } = await start("Ana");
+    await openGate(code);
+    ana!.type(text.slice(0, 3), cds[0]!.epoch);
+    ana!.ws.close();
+    await until(() => ana!.closed, "cierre");
+    expect(await inside(code, (r) => r.room.phase)).toBe("running");
+    expect((await join(code, "Ana")).last("welcome")!.race!.typing.done).toBe(false);
   });
 
   test("si la sala se va de memoria, el avance sigue ahí", async () => {
@@ -167,8 +210,103 @@ describe("partida", () => {
     expect(await inside(code, (r) => r.room.round)).toBe(1);
   });
 
-  test("si el dueño se va entre rondas, otro puede continuar", async () => {
-    const { players: [ana, beto] } = await start("Ana", "Beto");
+  test("rendirse saca solo de la ronda, y se corre la siguiente", async () => {
+    const { players: [ana, beto], cds, text } = await start("Ana", "Beto");
+    await openGate(code);
+    beto!.type(text.slice(0, 4), cds[1]!.epoch);
+    beto!.send({ t: "giveUp" });
+    expect((await beto!.wait("correction")).typing).toMatchObject({ index: 4, done: true });
+    beto!.type(text.slice(4, 8), beto!.last("correction")!.epoch); // ya no cuenta
+    expect(ana!.last("roundEnd")).toBeUndefined();
+    ana!.type(text, cds[0]!.epoch);
+    const end = await beto!.wait("roundEnd");
+    expect(end.hasNextRound).toBe(true);
+    expect(end.walkover).toBeUndefined();
+    expect(end.results[1]).toMatchObject({ nickname: "Beto", status: "dnf", charsTyped: 4, points: 0 });
+
+    const seen = beto!.inbox.length;
+    ana!.send({ t: "start" });
+    expect((await beto!.wait("countdown", seen)).round).toBe(2);
+    expect(await inside(code, (r) => r.slots[1]!.run!.status)).toBeNull();
+  });
+
+  test("si el rival sale a media carrera, gana quien queda sin tener que terminar", async () => {
+    const a = await createUser("Ana");
+    const ana = await join(code, "Ana", { user: a });
+    const beto = await join(code, "Beto");
+    ana.send({ t: "start" });
+    await ana.wait("countdown");
+    await openGate(code);
+    beto.send({ t: "leave" });
+    const end = await ana.wait("roundEnd");
+    expect(end).toMatchObject({ hasNextRound: false, walkover: 0 });
+    expect(end.results.map((r) => [r.nickname, r.status, r.points])).toEqual([["Ana", "timeout", 25], ["Beto", "dnf", 0]]);
+    await inside(code, (r) => r.persistence.drain());
+    expect(await one("SELECT matches, wins FROM user_stats WHERE user_id = ?", a)).toEqual({ matches: 1, wins: 1 });
+  });
+
+  test("si el rival se va entre rondas, la partida acaba ahí y se guarda una vez", async () => {
+    const a = await createUser("Ana");
+    const ana = await join(code, "Ana", { user: a });
+    const beto = await join(code, "Beto");
+    ana.send({ t: "start" });
+    await ana.wait("countdown");
+    await openGate(code);
+    await inside(code, (r) => r.onTimer("hardCap"));
+    expect((await ana.wait("roundEnd")).hasNextRound).toBe(true);
+    const seen = ana.inbox.length;
+    beto.send({ t: "leave" });
+    expect(await ana.wait("roundEnd", seen)).toMatchObject({ round: 1, hasNextRound: false, walkover: 0 });
+    await inside(code, (r) => r.persistence.drain());
+    expect(await one("SELECT races, matches, wins FROM user_stats WHERE user_id = ?", a))
+      .toMatchObject({ matches: 1, wins: 1 });
+  });
+
+  /** Arranca la ronda y, mientras se busca la frase, hace que Beto se vaya. */
+  const startWhileLeaving = () => inside(code, async (r) => {
+    const next = r.nextPhrase.bind(r);
+    r.nextPhrase = async () => {
+      const phrase = await next();
+      await r.handleLeave(r.slots[1]!);
+      return phrase;
+    };
+    await r.startNextRound();
+    r.nextPhrase = next;
+  });
+
+  test("si el rival se va mientras arranca otra ronda, no se corre una fantasma", async () => {
+    const { players: [ana] } = await start("Ana", "Beto");
+    await openGate(code);
+    await inside(code, (r) => r.onTimer("hardCap"));
+    await ana!.wait("roundEnd");
+    const seen = ana!.inbox.length;
+    await startWhileLeaving();
+    expect(await ana!.wait("roundEnd", seen)).toMatchObject({ round: 1, hasNextRound: false, walkover: 0 });
+    expect(ana!.inbox.slice(seen).some((m) => m.t === "countdown")).toBe(false);
+  });
+
+  test("si el rival se va de la sala mientras arranca, no hay victoria regalada", async () => {
+    const ana = await join(code, "Ana");
+    await join(code, "Beto");
+    await startWhileLeaving();
+    await ana.wait("countdown");
+    expect(ana.last("roundEnd")).toBeUndefined();
+    expect(await inside(code, (r) => [r.room.phase, r.slots.length])).toEqual(["countdown", 1]);
+  });
+
+  test("quien ya faltaba en la sala tiene en carrera el margen corto", async () => {
+    const ana = await join(code, "Ana");
+    const beto = await join(code, "Beto");
+    beto.ws.close();
+    await until(() => ana.last("players")?.players[1]?.connected === false, "desconexión");
+    ana.send({ t: "start" });
+    await ana.wait("countdown");
+    const wait = await inside(code, (r) => r.timers.due.grace! - r.slots[1]!.disconnectedAt!);
+    expect(wait).toBe(15_000);
+  });
+
+  test("si el dueño se va entre rondas y quedan rivales, otro puede continuar", async () => {
+    const { players: [ana, beto] } = await start("Ana", "Beto", "Caro");
     await openGate(code);
     await inside(code, (r) => r.onTimer("hardCap"));
     await beto!.wait("roundEnd");

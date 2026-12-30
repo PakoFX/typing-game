@@ -5,10 +5,12 @@ import { computeWpm } from "../../shared/wpm";
 import { Chat } from "../components/Chat";
 import { Phrase } from "../components/Phrase";
 import { Track } from "../components/Track";
+import { PowerHit } from "../components/PowerHit";
 import { PowerBar } from "../components/PowerBar";
 import { rivalMarkers } from "../lib/markers";
 import { Skull } from "../components/icons";
 import { useRaceClock } from "../state/useRaceClock";
+import { useRecentPower } from "../state/useRecentPower";
 import { useRaceInput } from "../state/useRaceInput";
 import type { RoomModel } from "../state/useRoomConnection";
 
@@ -16,14 +18,16 @@ interface Props {
   room: RoomModel;
   round: RoundView;
   official: OfficialTyping;
-  onAbandon: () => void;
+  onGiveUp: () => void;
+  onLeave: () => void;
 }
 
-export function Race({ room, round, official, onAbandon }: Props) {
+export function Race({ room, round, official, onGiveUp, onLeave }: Props) {
   const { elapsed, countdown, running, remaining } =
     useRaceClock(round.startAt, room.serverNow, room.settings.timeLimitSeconds);
   const { hiddenRef, chatRef, typing, hit, flash, mode, focusTyping, focusChat, sendChat } =
     useRaceInput(room, round, official, running, elapsed);
+  const lanePower = useRecentPower(room.power, 2500);
   const maxLives = room.settings.mode === "vidas" ? round.lives : 0;
   const markers = useMemo(() => rivalMarkers(room), [room.tick, room.players, room.mySlot]);
   const liveWpm = running ? computeWpm(typing.index, Math.max(1, elapsed())) : 0;
@@ -48,9 +52,10 @@ export function Race({ room, round, official, onAbandon }: Props) {
               <small>seg</small>
             </div>
           )}
-          <button className="btn btn-danger btn-sm" onClick={onAbandon} disabled={!running}>
-            <Skull size={14} weight="fill" /> Retirarse
+          <button className="btn btn-danger btn-sm" onClick={onGiveUp} disabled={!running || typing.done}>
+            <Skull size={14} weight="fill" /> Rendirse
           </button>
+          <button className="btn btn-ghost btn-sm" onClick={onLeave}>Salir</button>
         </div>
       </header>
 
@@ -67,9 +72,11 @@ export function Race({ room, round, official, onAbandon }: Props) {
         textLength={charsOf(round.text).length}
         mySlot={room.mySlot}
         maxLives={maxLives}
+        power={lanePower}
       />
 
       <section className="typing-area">
+        {room.settings.powers && <PowerHit room={room} />}
         <Phrase text={round.text} index={typing.index} state={typing.state}
           markers={markers} hit={hit} onFocusInput={focusTyping} />
         <input
@@ -79,13 +86,13 @@ export function Race({ room, round, official, onAbandon }: Props) {
         />
         <span role="status" className="sr-only">
           Errores {typing.errors}. {typing.done
-            ? typing.outcome === "finished" ? "Meta" : "Eliminado"
+            ? typing.outcome === "finished" ? "Meta" : typing.outcome === "eliminated" ? "Eliminado" : "Te rendiste"
             : typing.state === "tripped" ? "Tropiezo" : ""}
         </span>
         <p className="typing-hint" id="typing-hint">
           {mode === "chat"
             ? <>Hablando por el chat · <kbd>Esc</kbd> vuelve a la carrera</>
-            : <><kbd>Tab</kbd> para hablar</>}
+            : <>{typing.done && !typing.outcome && "Te rendiste. "}{typing.done && "Esperando a los demás · "}<kbd>Tab</kbd> para hablar</>}
         </p>
       </section>
 

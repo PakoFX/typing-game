@@ -3,6 +3,7 @@ import { roomCode } from "../../src/shared/ids";
 import { STREAK_FOR_POWER } from "../../src/shared/protocol";
 import { dailyPhrase, mexicoDay } from "../../src/worker/lib/daily";
 import { planRun } from "../../src/worker/do/room/bots";
+import { pickPhrase } from "../../src/worker/do/room/phrases";
 import { createUser, env, inside, join, one, openGate, ORIGIN, tryJoin, until, worker } from "./helpers";
 
 let code: string;
@@ -81,25 +82,74 @@ describe("bots", () => {
 });
 
 describe("revancha", () => {
-  test("vuelve al lobby con la misma gente, desde cero, y se puede jugar otra", async () => {
+  async function finished() {
     const ana = await join(code, "Ana");
     const beto = await join(code, "Beto");
     ana.send({ t: "settings", settings: { totalRounds: 1 } });
     ana.send({ t: "start" });
     await ana.wait("countdown");
     await openGate(code);
-    beto.send({ t: "rematch" }); // a media carrera no vale
+    ana.send({ t: "rematch" }); // a media carrera no valen
+    beto.send({ t: "toLobby" });
+    for (const p of [ana, beto]) {
+      p.send({ t: "ping", n: 1, tc: 0 }); // su respuesta confirma que ya se atendió lo anterior
+      await p.wait("pong");
+    }
+    expect(await inside(code, (r) => r.room.phase)).toBe("running");
     await inside(code, (r) => r.onTimer("hardCap"));
     await beto.wait("roundEnd");
+    return { ana, beto };
+  }
+
+  test("empieza otra partida desde cero con la misma gente", async () => {
+    const { ana, beto } = await finished();
     const first = await inside(code, (r) => r.room.matchId);
 
     beto.send({ t: "rematch" }); // no es el dueño
     const seen = beto.inbox.length;
     ana.send({ t: "rematch" });
     expect(await beto.wait("welcome", seen)).toMatchObject({ phase: "lobby", round: 0, lastRound: null });
-    ana.send({ t: "start" });
     expect((await beto.wait("countdown", seen)).round).toBe(1);
     expect(await inside(code, (r) => r.room.matchId)).not.toBe(first);
+  });
+
+  test("cualquier jugador lleva a todos a la sala, sin empezar otra", async () => {
+    const { ana, beto } = await finished();
+    const [seenAna, seenBeto] = [ana.inbox.length, beto.inbox.length];
+    beto.send({ t: "toLobby" });
+    const lobby = { phase: "lobby", round: 0, lastRound: null, settings: { totalRounds: 1 } };
+    expect((await ana.wait("welcome", seenAna)).players).toHaveLength(2);
+    expect(ana.last("welcome")).toMatchObject(lobby);
+    expect(await beto.wait("welcome", seenBeto)).toMatchObject(lobby);
+    expect(await inside(code, (r) => r.room.phase)).toBe("lobby");
+    ana.send({ t: "start" });
+    expect((await beto.wait("countdown", seenBeto)).round).toBe(1);
+  });
+});
+
+describe("frases sin repetir", () => {
+  const settings = { lang: "es", category: "tecnologia", difficulty: "normal" } as const;
+
+  test("salen todas antes de repetir, y luego vuelve la más antigua", async () => {
+    const recent: string[] = [];
+    for (let i = 0; i < 6; i++) recent.push((await pickPhrase(env.DB, settings, recent))!.id);
+    expect(new Set(recent.slice(0, 3)).size).toBe(3);
+    expect(recent.slice(3)).toEqual(recent.slice(0, 3));
+  });
+
+  test("la sala las recuerda entre rondas y en la revancha", async () => {
+    const ana = await join(code, "Ana");
+    ana.send({ t: "settings", settings: { ...settings, totalRounds: 1 } });
+    const seen: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const from = ana.inbox.length;
+      ana.send({ t: i === 0 ? "start" : "rematch" });
+      seen.push((await ana.wait("countdown", from)).phraseId);
+      await openGate(code);
+      await inside(code, (r) => r.onTimer("hardCap"));
+      await ana.wait("roundEnd", from);
+    }
+    expect(new Set(seen).size).toBe(3);
   });
 });
 
@@ -176,6 +226,16 @@ describe("poderes", () => {
     expect((await beto.wait("power")).blocked).toBe(true);
     expect(beto.last("correction")).toBeUndefined();
     expect(await inside(code, (r) => r.slots[1]!.run!.shield)).toBe(false);
+  });
+
+  test("el lodo no se gasta en quien ya no está", async () => {
+    const { ana, beto } = await race(true);
+    beto.ws.close();
+    await until(() => ana.last("players")?.players[1]?.connected === false, "desconexión");
+    ana.send({ t: "power", kind: "mud" });
+    await new Promise((r) => setTimeout(r, 80));
+    expect(ana.last("power")).toBeUndefined();
+    expect(await inside(code, (r) => r.slots[0]!.run!.charge)).toBe(true);
   });
 
   test("con los poderes apagados no hacen nada", async () => {

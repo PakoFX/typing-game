@@ -43,13 +43,13 @@ export function PowerBar({ room, typing }: { room: RoomModel; typing: boolean })
       {button("mud", !ready, "Lodo", "Enter", <Drop size={16} weight="fill" />)}
       {button("shield", !ready || Boolean(me?.shield), "Escudo", "Mayús+Enter", <Shield size={16} weight="fill" />)}
       <p className="power-note" role="status">
-        {describe(room) ?? (ready ? "Poder listo." : `Encadena ${STREAK_FOR_POWER} palabras sin error para ganar un poder.`)}
+        {describePower(room) ?? (ready ? "Poder listo." : `Encadena ${STREAK_FOR_POWER} palabras sin error para ganar un poder.`)}
       </p>
     </div>
   );
 }
 
-function describe({ power, players, mySlot }: RoomModel): string | null {
+export function describePower({ power, players, mySlot }: RoomModel): string | null {
   if (!power) return null;
   const name = (slot: number) => players.find((p) => p.slot === slot)?.nickname ?? "Alguien";
   const mine = power.from === mySlot;

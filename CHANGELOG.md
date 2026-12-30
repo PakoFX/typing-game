@@ -2,6 +2,20 @@
 
 La versión vigente aparece al pie de la página y sale de `package.json`. El primer número cambia con una reescritura, el segundo con funciones nuevas y el tercero con correcciones.
 
+## 1.6.0
+
+- Al terminar la partida, «Volver a la sala» regresa a todos a la sala en vez de sacarte al menú.
+- Los sombreros van en la cabeza de cada montura, y se ven igual en todos los dispositivos.
+- Las frases no se repiten en la misma sala mientras quede otra sin salir.
+- En computadora, un acento pulsado antes de la letra cuenta siempre a la primera.
+- La «u» normal cuenta como «ü» en cualquier teclado.
+- La cola de ranked muestra cuánto falta para poder arrancar con 2 jugadores.
+- Cuando te echan lodo se ve sobre tu texto quién fue y cuánto falta para seguir; los demás lo ven en tu carril.
+- «Rendirse» te saca solo de la ronda y sigues en la partida; para irte está «Salir».
+- A un desconectado ya no se le espera para terminar la carrera, y puede volver a seguirla mientras los demás corran.
+- Si todos tus rivales se van, ganas la partida.
+- «Revancha» empieza la siguiente partida de inmediato, con las mismas reglas.
+
 ## 1.5.1
 
 - Corrección para celulares: ya no se pierde la primera letra de cada palabra con los teclados que escriben con sugerencias, como el de Samsung.

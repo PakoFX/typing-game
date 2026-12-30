@@ -6,6 +6,8 @@ export function useRankedQueue(onMatched: (room: string) => void) {
   const active = useRef<AbortController | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [waiting, setWaiting] = useState<number | null>(null);
+  /** Instante de performance.now() desde el que bastan 2 jugadores. */
+  const [pairAt, setPairAt] = useState<number | null>(null);
   const [error, setError] = useState<Error>();
   const [leaving, setLeaving] = useState(false);
   const [leaveFailed, setLeaveFailed] = useState(false);
@@ -41,6 +43,7 @@ export function useRankedQueue(onMatched: (room: string) => void) {
     const { signal } = controller;
     active.current = controller;
     setWaiting(1);
+    setPairAt(null);
     setError(undefined);
 
     async function poll(first: boolean) {
@@ -56,6 +59,9 @@ export function useRankedQueue(onMatched: (room: string) => void) {
         }
         setError(undefined);
         setWaiting(response.waiting || 1);
+        const next = response.pairInMs === null ? null : performance.now() + response.pairInMs;
+        // Lo que tarda la red no debe mover el contador a cada consulta.
+        setPairAt(old => old !== null && next !== null && Math.abs(old - next) < 1000 ? old : next);
         // «idle»: la cola nos soltó mientras la pestaña estuvo dormida. Se vuelve a entrar.
         const rejoin = response.status === "idle";
         timer.current = setTimeout(() => void poll(rejoin), rejoin ? 0 : 2000);
@@ -73,5 +79,5 @@ export function useRankedQueue(onMatched: (room: string) => void) {
     void poll(true);
   }
 
-  return { join, leave, waiting, error, leaving, leaveFailed, cancel };
+  return { join, leave, waiting, pairAt, error, leaving, leaveFailed, cancel };
 }

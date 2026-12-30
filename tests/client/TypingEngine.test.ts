@@ -159,6 +159,69 @@ test("un apóstrofo dentro de una palabra cuenta al momento", () => {
   engine.detach();
 });
 
+test("la u vale por ü, y la ü también; lo demás sigue siendo exacto", () => {
+  for (const [typed, errors] of [["Antigu", 0], ["Antigü", 0], ["Antigo", 1]] as const) {
+    const { engine, frames, type } = setup("Antigüe");
+    for (const ch of typed) type(ch);
+    expect(engine.getState()).toMatchObject({ index: errors ? 5 : 6, errors });
+    jest.advanceTimersByTime(80);
+    expect(frames[0]!.ev.at(-1)).toBe(errors ? -1 : "ü".codePointAt(0)!);
+    engine.detach();
+  }
+  const { engine, type } = setup("ú");
+  type("u");
+  expect(engine.getState()).toMatchObject({ index: 0, errors: 1 });
+  engine.detach();
+});
+
+test("si el teclado corrige la u a ü, no se cuenta de nuevo", () => {
+  const { engine, field, type } = setup("Antigüedad que");
+  for (const ch of "Antiguedad") type(ch);
+  field("Antigüedad ");
+  type("q");
+  expect(engine.getState()).toMatchObject({ index: 12, errors: 0 });
+  engine.detach();
+});
+
+test("un acento pulsado aparte cuenta con su letra, llegue como llegue", () => {
+  const ways: ((k: ReturnType<typeof setup>) => void)[] = [
+    // El navegador suelta el acento a medias y entrega la vocal sola.
+    ({ input, emit, field, type }) => {
+      emit("compositionstart");
+      field(`${input.value}´`);
+      field(input.value.slice(0, -1));
+      emit("compositionend");
+      type("o");
+    },
+    ({ type }) => { type("´"); type("´"); type("o"); }, // tecla muerta dos veces
+    ({ type }) => type("´o"),
+    ({ input, type }) => {
+      input.dispatchEvent(Object.assign(new Event("keydown"), { key: "Dead" }));
+      type("o");
+    },
+  ];
+  for (const way of ways) {
+    const kit = setup("ión");
+    kit.type("i");
+    way(kit);
+    expect(kit.engine.getState()).toMatchObject({ index: 2, errors: 0 });
+    kit.type("n");
+    expect(kit.engine.getState()).toMatchObject({ done: true, errors: 0 });
+    kit.engine.detach();
+  }
+});
+
+test("sin pulsar el acento, o con otra letra, sigue siendo error", () => {
+  const { engine, type } = setup("óo");
+  type("o");
+  type("´a");
+  expect(engine.getState()).toMatchObject({ index: 0, errors: 2 });
+  type("´o");
+  type("o");
+  expect(engine.getState()).toMatchObject({ done: true, errors: 2 });
+  engine.detach();
+});
+
 test("borrar un error y escribir la letra correcta sigue la carrera", () => {
   const { engine, field, type } = setup("abc");
   type("a");

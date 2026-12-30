@@ -30,6 +30,7 @@ import { TrophyIcon } from "@phosphor-icons/react/dist/csr/Trophy";
 import { WarningIcon } from "@phosphor-icons/react/dist/csr/Warning";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import { DEFAULT_MOUNT, findItem } from "../../shared/stable";
+import { hatStyle, stableImage } from "../lib/hats";
 
 export {
   ArrowDownIcon as ArrowDown,
@@ -59,15 +60,12 @@ export {
 };
 
 /**
- * El sprite de carrera vuelve a ser el emoji 🏇.
+ * El sprite de carrera es el dibujo de 🏇, no un icono de Phosphor.
  *
  * El caballo de Phosphor es una CABEZA de caballo y se lee como una pieza de
- * ajedrez; el emoji lleva jinete y se entiende al instante a tamaño pequeño.
- * Los iconos de interfaz (corona, corazones, bandera) siguen siendo Phosphor:
- * ahí el emoji era el problema, aquí es la solución.
+ * ajedrez; este lleva jinete y se entiende al instante a tamaño pequeño.
  *
- * El tinte es un hue-rotate por dorsal, como en la versión original: teñir un
- * emoji con CSS es lo único que hay, porque su color lo pone la fuente.
+ * El tinte es un hue-rotate por dorsal, como en la versión original.
  */
 const TINTES = [
   "hue-rotate(0deg) saturate(4)",      // 1 castaño / naranja
@@ -92,13 +90,14 @@ export function HorseIcon({
   mount?: string;
   hat?: string;
 }) {
+  const id = findItem("mount", mount)?.id ?? DEFAULT_MOUNT;
   // Solo se tiñe el caballo: las demás monturas ya se distinguen entre sí.
-  const filter = mount === DEFAULT_MOUNT ? TINTES[slot % TINTES.length] : undefined;
-  const hatEmoji = findItem("hat", hat)?.emoji;
+  const filter = id === DEFAULT_MOUNT ? TINTES[slot % TINTES.length] : undefined;
+  const style = hatStyle(id, hat);
   return (
     <span className="mount" style={{ fontSize: size }} aria-hidden="true">
-      <span className="horse-emoji" style={{ filter }}>{findItem("mount", mount)?.emoji ?? "🏇"}</span>
-      {hatEmoji && <span className="mount-hat">{hatEmoji}</span>}
+      <img className="mount-body" src={stableImage(id)} alt="" style={{ filter }} />
+      {style && <img className="mount-hat" src={stableImage(hat!)} alt="" style={style} />}
     </span>
   );
 }

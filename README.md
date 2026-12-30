@@ -37,7 +37,8 @@
 - Tres errores en la misma palabra provocan un tropiezo: un segundo sin poder teclear.
 - Cada ronda reparte 25, 18, 15, 12, 10 y 8 puntos según el orden de llegada. Quien no termina no suma.
 - En las salas privadas se pueden activar los poderes: cuatro palabras seguidas sin error dan uno. El lodo frena a un rival y el escudo lo detiene. Ninguno adelanta posiciones.
-- Al terminar, quien organiza puede pedir la revancha sin rehacer la sala.
+- Quien pierde la conexión puede volver a la misma carrera mientras siga. No se le espera para terminarla, y si se van todos los rivales gana quien queda.
+- Al terminar, quien organiza puede pedir la revancha, y cualquier jugador puede llevar a todos de vuelta a la sala.
 - Quien pierde la conexión tiene 15 segundos para volver a la carrera con su avance.
 
 **Cuentas y clasificaciones**
@@ -146,6 +147,7 @@ scripts/               Generación de frases y partidas simuladas
 - Coautoría: JoseSantes ([@JoseSantesDsaix](https://github.com/JoseSantesDsaix)), reescritura sobre Cloudflare con servidor autoritativo, cuentas, ranked y fantasmas.
 - Agradecimiento especial: [WanderTheWeeb](https://github.com/WanderTheWeeb).
 - Música: «Moonchild», de M72.
+- Monturas y sombreros: dibujos de [Noto Emoji](https://github.com/googlefonts/noto-emoji), de Google (licencia Apache 2.0).
 
 ## Derechos
 

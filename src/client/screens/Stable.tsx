@@ -1,10 +1,11 @@
 import { useState } from "react";
 import useSWR from "swr";
-import { STABLE, isUnlocked, type StableItem, type StableStat, type StableStats } from "../../shared/stable";
+import { NO_HAT, STABLE, isUnlocked, type StableItem, type StableStat, type StableStats } from "../../shared/stable";
 import { Credits } from "../components/Credits";
 import { HorseIcon } from "../components/icons";
 import { Retry } from "../components/Retry";
 import { fetcher, post } from "../lib/api";
+import { stableImage } from "../lib/hats";
 
 interface StableData {
   mount: string;
@@ -67,7 +68,9 @@ function Shelf({ title, kind, data, onWear }: {
           return (
             <button key={item.id} className={`shelf-item${data[kind] === item.id ? " on" : ""}`}
               disabled={!open} aria-pressed={data[kind] === item.id} onClick={() => onWear(item)}>
-              <span className="shelf-emoji" aria-hidden="true">{item.emoji || "—"}</span>
+              <span className="shelf-emoji" aria-hidden="true">
+                {item.id === NO_HAT ? "—" : <img src={stableImage(item.id)} alt="" />}
+              </span>
               <span>{item.name}</span>
               {!open && item.need && (
                 <small>

@@ -6,6 +6,18 @@ import {
 
 const DEAD_KEYS = new Set(["´", "`", "¨", "^", "~", "ˆ", "˜", "'", '"']);
 const NOT_TYPED = /^(insertFrom(Paste|Drop|Yank)|history)/;
+/** Acentos sueltos: solo salen de una tecla muerta, nunca son la letra buscada. */
+const LOOSE_ACCENTS = new Set(["´", "`", "¨", "ˆ", "˜"]);
+
+/** La diéresis no se exige: cuesta encontrarla y cada teclado la pone distinto. */
+const matches = (typed: string, expected: string | undefined) =>
+  typed === expected || (expected === "ü" && typed === "u") || (expected === "Ü" && typed === "U");
+
+/** La letra sin acento vale si el acento se pulsó antes por separado. */
+const completes = (typed: string, expected: string | undefined) => {
+  const [base, mark] = expected?.normalize("NFD") ?? "";
+  return mark !== undefined && base === typed;
+};
 
 export interface KeyFrame {
   epoch: number;
@@ -35,6 +47,8 @@ export class TypingEngine {
   private seen: readonly string[] = [];
   private wordRemoved = false;
   private composedFrom = 0;
+  /** Se pulsó un acento y falta su letra. */
+  private accent = false;
   private readonly chars: readonly string[];
 
   constructor(private opts: TypingEngineOptions) {
@@ -48,6 +62,7 @@ export class TypingEngine {
     this.input = input;
     this.adopt();
     input.addEventListener("input", this.onInput);
+    input.addEventListener("keydown", this.onKeyDown);
     input.addEventListener("compositionstart", this.startComposition);
     input.addEventListener("compositionend", this.endComposition);
     if (this.opts.onFrame) this.flushTimer = setInterval(() => this.flush(), 80);
@@ -56,11 +71,13 @@ export class TypingEngine {
   detach() {
     if (!this.input) return;
     this.input.removeEventListener("input", this.onInput);
+    this.input.removeEventListener("keydown", this.onKeyDown);
     this.input.removeEventListener("compositionstart", this.startComposition);
     this.input.removeEventListener("compositionend", this.endComposition);
     if (this.flushTimer !== null) clearInterval(this.flushTimer);
     this.flushTimer = null;
     this.composing = false;
+    this.accent = false;
     this.pending = [];
     this.input.value = "";
     this.input = null;
@@ -89,6 +106,10 @@ export class TypingEngine {
     this.seen = this.read();
     this.wordRemoved = false;
   }
+
+  private onKeyDown = (event: Event) => {
+    if ((event as KeyboardEvent).key === "Dead") this.accent = true;
+  };
 
   private startComposition = () => {
     this.composing = true;
@@ -121,7 +142,10 @@ export class TypingEngine {
     if (!removed && !added.length) return;
     // Tecla muerta a medias: se espera a la letra con su acento.
     if (this.composing && prev.length === this.composedFrom && !removed
-      && added.length === 1 && DEAD_KEYS.has(added[0]!)) return;
+      && added.length === 1 && DEAD_KEYS.has(added[0]!)) {
+      this.accent = true;
+      return;
+    }
 
     this.seen = next;
     // Hay teclados que corrigen en dos pasos: borran la palabra y la reescriben.
@@ -135,7 +159,7 @@ export class TypingEngine {
   private newInRewrite(added: string[]) {
     for (let size = added.length; size > 0; size--) {
       const tail = added.slice(-size);
-      if (tail.every((ch, i) => ch === this.chars[this.state.index + i])) return tail;
+      if (tail.every((ch, i) => matches(ch, this.chars[this.state.index + i]))) return tail;
     }
     return [];
   }
@@ -143,7 +167,15 @@ export class TypingEngine {
   private commit(text: readonly string[]) {
     for (const ch of text) {
       if (!this.input || this.state.done || !this.opts.canType(this.epoch)) break;
-      this.push(ch === this.chars[this.state.index] ? ch.codePointAt(0)! : KEY_WRONG);
+      const expected = this.chars[this.state.index];
+      // Se manda la letra de la frase: el servidor exige que coincida.
+      if (LOOSE_ACCENTS.has(ch) && ch !== expected) {
+        this.accent = true;
+        continue;
+      }
+      const right = matches(ch, expected) || (this.accent && completes(ch, expected));
+      this.accent = false;
+      this.push(right ? expected!.codePointAt(0)! : KEY_WRONG);
     }
   }
 

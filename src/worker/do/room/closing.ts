@@ -45,18 +45,21 @@ export function closingJobs(
       results: end.results, players, daily: room.daily, keys,
     },
   }];
-  if (!end.hasNextRound) {
-    jobs.push({
-      kind: "matchEnd",
-      match: {
-        matchId: room.matchId!,
-        seasonId: room.ranked?.seasonId ?? null,
-        standings: end.standings,
-        uncontested: racers.filter((s) => s.bot === null).length < 2,
-        players: racers.map((s, i) => ({ ...players[i]!, avgWpm: averageWpm(s) })),
-        now,
-      },
-    });
-  }
+  if (!end.hasNextRound) jobs.push(matchEndJob(room, slots, end));
   return jobs;
+}
+
+export function matchEndJob(room: RoomState, slots: readonly Slot[], end: RoundEndView): PersistJob {
+  const racers = slots.filter((s) => s.run !== null);
+  return {
+    kind: "matchEnd",
+    match: {
+      matchId: room.matchId!,
+      seasonId: room.ranked?.seasonId ?? null,
+      standings: end.standings,
+      uncontested: racers.filter((s) => s.bot === null).length < 2,
+      players: racers.map((s) => ({ slot: s.slot, userId: s.userId, nickname: s.nickname, avgWpm: averageWpm(s) })),
+      now: Date.now(),
+    },
+  };
 }

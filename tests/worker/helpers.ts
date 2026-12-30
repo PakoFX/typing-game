@@ -93,13 +93,15 @@ export async function join(code: string, name: string, opts: JoinOptions = {}): 
 }
 
 export interface Internals {
+  nextPhrase(): Promise<{ id: string; text: string } | null>;
+  handleLeave(slot: unknown): Promise<void>;
   room: RoomState;
   slots: Slot[];
   save(): Promise<void>;
   onTimer(kind: string): Promise<void>;
   alarm(): Promise<void>;
   startNextRound(): Promise<void>;
-  timers: { set(kind: string, at: number): Promise<void> };
+  timers: { due: Record<string, number>; set(kind: string, at: number): Promise<void> };
   persistence: { drain(): Promise<void>; pending: boolean };
 }
 

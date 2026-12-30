@@ -35,6 +35,13 @@ export function Results({ room, end, onLeave }: {
         <h2>{room.daily ? "Reto del día" : end.hasNextRound ? "Llegada" : "Clasificación final"}</h2>
       </header>
 
+      {end.walkover != null && (
+        <p className="points" role="status">
+          {end.walkover === room.mySlot ? "Ganaste: tus rivales se fueron."
+            : `${rows.find((r) => r.slot === end.walkover)?.nickname} ganó: sus rivales se fueron.`}
+        </p>
+      )}
+
       {end.hasNextRound && <PhotoFinish end={end} players={room.players} />}
 
       <div className="table-scroll">
@@ -66,7 +73,7 @@ export function Results({ room, end, onLeave }: {
                   </td>
                   <td data-label="WPM">{finished ? r.wpm : "—"}</td>
                   <td data-label="Tiempo" className={finished ? "" : "dnf"}>
-                    {finished ? `${(r.finishMs! / 1000).toFixed(1)}s` : r ? STATUS_LABEL[r.status] : "—"}
+                    {finished ? `${(r.finishMs! / 1000).toFixed(1)}s` : !r ? "—" : slot === end.walkover ? "Sin rivales" : STATUS_LABEL[r.status]}
                   </td>
                   <td data-label="Prec.">{finished ? `${Math.round(r.accuracy * 100)}%` : "—"}</td>
                   <td data-label="Errores" className="errors">{r?.errors ?? "—"}</td>

@@ -90,9 +90,9 @@ for (const code of [1000, 4001, 4008]) {
   });
 }
 
-test("agota seis reintentos con espera creciente", () => {
+test("insiste unos dos minutos con espera creciente", () => {
   const { statuses } = connect();
-  for (const delay of [500, 1000, 2000, 4000, 8000, 8000]) {
+  for (const delay of [500, 1000, 2000, 4000, ...Array<number>(14).fill(8000)]) {
     const n = sockets.length;
     sockets.at(-1)!.close(1011);
     jest.advanceTimersByTime(delay - 1);

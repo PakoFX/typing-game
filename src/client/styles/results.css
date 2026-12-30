@@ -59,6 +59,9 @@
 
 .queue-state { text-align: center; padding: 26px 0; }
 .queue-state .stat-value { font-size: 3.2rem; }
+.queue-timer { margin-top: 22px; }
+.queue-timer .stat-value { font-size: 2.2rem; font-variant-numeric: tabular-nums; }
+.queue-ready { margin-top: 22px; color: var(--sodium); font-weight: 700; }
 
 
 @media (max-width: 780px) {

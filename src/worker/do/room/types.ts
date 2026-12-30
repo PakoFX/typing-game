@@ -42,7 +42,10 @@ export interface Slot {
   epoch: number;
   /** Salió del lobby: su sitio queda libre. */
   gone: boolean;
-  /** Abandonó con la partida empezada: conserva sus puntos, pero no se le espera. */
+  /**
+   * Se fue con la partida empezada, o no volvió a tiempo: conserva sus puntos y
+   * puede regresar a seguir, pero no se le espera.
+   */
   left: boolean;
   run: SlotRun | null;
   /** WPM de cada ronda terminada, para la media de la partida. */
@@ -64,6 +67,8 @@ export interface RoomState {
   seq: number;
   roundStartAt: number | null;
   phraseId: string | null;
+  /** Frases que ya salieron en la sala, también en partidas anteriores. */
+  recentPhrases?: string[];
   text: string | null;
   lives: number;
   lastActivity: number;

@@ -6,11 +6,18 @@ export interface Phrase {
 }
 
 const SAMPLE_SIZE = 50;
+/** Cuántas recuerda una sala. */
+export const RECENT_PHRASES = 50;
 
-/** Una al azar entre las menos usadas: reparte el desgaste sin escanear la tabla. */
+/**
+ * Una al azar entre las menos usadas: reparte el desgaste sin escanear la tabla.
+ * `recent` son las que ya salieron en la sala, en orden: no se repiten mientras
+ * quede otra, y después vuelve la que salió hace más tiempo.
+ */
 export async function pickPhrase(
   db: D1Database,
   settings: Pick<RoomSettings, "lang" | "category" | "difficulty">,
+  recent: readonly string[] = [],
 ): Promise<Phrase | null> {
   const { results } = await db
     .prepare(
@@ -20,7 +27,9 @@ export async function pickPhrase(
     )
     .bind(settings.lang, settings.category, settings.difficulty, SAMPLE_SIZE)
     .all<Phrase>();
-  return results[Math.floor(Math.random() * results.length)] ?? null;
+  const fresh = results.filter((p) => !recent.includes(p.id));
+  if (fresh.length > 0) return fresh[Math.floor(Math.random() * fresh.length)]!;
+  return results.sort((a, b) => recent.lastIndexOf(a.id) - recent.lastIndexOf(b.id))[0] ?? null;
 }
 
 export async function countPhraseUse(db: D1Database, id: string): Promise<void> {

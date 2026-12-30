@@ -15,12 +15,12 @@ import {
 import { dailyPhrase } from "../lib/daily";
 import { advanceBots, createBot, isRacingBot, planEnd, planRun } from "./room/bots";
 import { usePower } from "./room/powers";
-import { countPhraseUse, pickPhrase } from "./room/phrases";
-import { closingJobs } from "./room/closing";
+import { countPhraseUse, pickPhrase, RECENT_PHRASES } from "./room/phrases";
+import { closingJobs, matchEndJob } from "./room/closing";
 import { RoomPersistence } from "./room/RoomPersistence";
 import { RoomSockets } from "./room/RoomSockets";
 import { RoomTimers, type TimerKind } from "./room/RoomTimers";
-import { isRoundOver, scoreRound } from "./room/round";
+import { awardWalkover, isRoundOver, scoreRound, soleSurvivor } from "./room/round";
 import type { RoomState, Slot } from "./room/types";
 import { applyFrame, newRun, resetEpoch } from "./room/typing";
 import { countdownView, playerViews, tickView, welcomeView } from "./room/views";
@@ -28,7 +28,7 @@ import { countdownView, playerViews, tickView, welcomeView } from "./room/views"
 const COUNTDOWN_MS = 3500;
 /** Cuánto se espera a un desconectado antes de darlo por perdido. */
 const LOBBY_GRACE_MS = 45_000;
-const RACE_GRACE_MS = 15_000;
+const RACE_GRACE_MS = 15_000; // en carrera no se le espera, pero su rival aún no gana
 /** Margen tras el PRIMERO en llegar: uno parado no puede retener a los demás. */
 const FINISH_GRACE_MS = 30_000;
 const IDLE_CLOSE_MS = 30 * 60 * 1000;
@@ -191,6 +191,7 @@ export class RaceRoom extends DurableObject<Env> {
     await this.timers.set("grace", this.nextGrace());
     await this.save();
     this.broadcastPlayers();
+    await this.settle();
   }
 
   override async webSocketError(ws: WebSocket) {
@@ -222,10 +223,16 @@ export class RaceRoom extends DurableObject<Env> {
         if (slot.isOwner && !this.room.ranked) await this.startNextRound();
         return;
       case "rematch":
-        await this.rematch(slot);
+        if (slot.isOwner && await this.backToLobby()) await this.startNextRound();
+        return;
+      case "toLobby":
+        if (this.room.daily === null) await this.backToLobby();
         return;
       case "power":
         this.handlePower(slot, msg.kind);
+        return;
+      case "giveUp":
+        await this.giveUp(slot);
         return;
       case "leave":
         await this.handleLeave(slot);
@@ -274,14 +281,14 @@ export class RaceRoom extends DurableObject<Env> {
     this.slots = this.slots.filter((s) => s.slot !== slot || s.bot === null);
   }
 
-  /** Otra partida con la misma gente y las mismas reglas. */
-  private async rematch(slot: Slot) {
-    if (this.room.phase !== "ended" || this.room.ranked || !slot.isOwner) return;
+  /** Terminada la partida, regresa a todos a la sala con las mismas reglas. */
+  private async backToLobby(): Promise<boolean> {
+    if (this.room.phase !== "ended" || this.room.ranked) return false;
     this.slots = resetForRematch(this.room, this.slots);
     await this.save();
     for (const s of this.slots) this.sockets.sendTo(s, welcomeView(this.room, this.slots, s));
     this.sockets.sendToWatchers(welcomeView(this.room, this.slots, null));
-    if (this.room.daily !== null) await this.startNextRound();
+    return true;
   }
 
   private handlePower(slot: Slot, kind: PowerKind) {
@@ -313,13 +320,22 @@ export class RaceRoom extends DurableObject<Env> {
   private async handleLeave(slot: Slot) {
     slot.connected = false;
     slot.disconnectedAt = null;
-    if (this.room.phase === "lobby" && !this.starting) slot.gone = true;
+    if (this.room.phase === "lobby") slot.gone = true;
     else slot.left = true;
     ensureOwner(this.slots);
-    this.exitRace(slot, "dnf");
     await this.save();
     this.broadcastPlayers();
-    await this.closeRoundIfOver();
+    await this.settle();
+  }
+
+  private async giveUp(slot: Slot) {
+    if (!slot.run || slot.run.status !== null) return;
+    this.exitRace(slot, "dnf");
+    if (slot.run.status === null) return; // la ronda no está en marcha
+    this.correct(slot);
+    this.sockets.scheduleTick(() => tickView(this.slots));
+    await this.save();
+    await this.settle();
   }
 
   private async handleKeys(slot: Slot, msg: Extract<ClientMessage, { t: "keys" }>) {
@@ -344,13 +360,16 @@ export class RaceRoom extends DurableObject<Env> {
       this.scheduleSave();
     }
     this.sockets.scheduleTick(() => tickView(this.slots));
-    await this.closeRoundIfOver();
+    await this.settle();
   }
 
   /** Impone el estado oficial al cliente y descarta lo que tuviera en vuelo. */
   private correct(slot: Slot) {
     this.bumpEpoch(slot);
-    this.sockets.sendTo(slot, { t: "correction", epoch: slot.epoch, typing: slot.run!.typing });
+    const { typing, status } = slot.run!;
+    this.sockets.sendTo(slot, {
+      t: "correction", epoch: slot.epoch, typing: { ...typing, done: typing.done || status !== null },
+    });
   }
 
   private bumpEpoch(slot: Slot) {
@@ -370,10 +389,13 @@ export class RaceRoom extends DurableObject<Env> {
     this.starting = true;
     try {
       const phrase = await this.nextPhrase();
-      if (phrase) {
-        await this.startRound(phrase);
-        await this.closeRoundIfOver(); // todos se habían ido ya
-      }
+      // Mientras se buscaba la frase pudo irse el rival: no se corre a solas por puntos.
+      const alone = phase === "lobby"
+        ? this.room.ranked !== null && this.slots.filter((s) => !s.gone).length < 2
+        : soleSurvivor(this.room, this.slots) !== null;
+      if (alone && phase === "lobby") return await this.closeRoom("No llegaron rivales suficientes.");
+      if (alone) return; // la partida se cierra abajo
+      if (phrase) await this.startRound(phrase);
       else this.sockets.broadcast({ t: "error", code: "no_phrases", message: "No hay frases disponibles." });
     } catch (err) {
       console.error("no se pudo iniciar la ronda", err);
@@ -383,11 +405,14 @@ export class RaceRoom extends DurableObject<Env> {
       if (this.room.ranked) await this.timers.set("autoStart", Date.now() + RANKED_BREAK_MS);
     } finally {
       this.starting = false;
+      await this.settle(); // lo que haya cambiado mientras arrancaba
     }
   }
 
   private async nextPhrase(): Promise<{ id: string; text: string } | null> {
-    if (this.room.daily === null) return pickPhrase(this.env.DB, this.room.settings);
+    if (this.room.daily === null) {
+      return pickPhrase(this.env.DB, this.room.settings, this.room.recentPhrases);
+    }
     // Se vuelve a preguntar en cada intento: la sala pudo cruzar la medianoche.
     const phrase = await dailyPhrase(this.env.DB);
     if (!phrase) return null;
@@ -410,6 +435,7 @@ export class RaceRoom extends DurableObject<Env> {
     room.phase = "countdown";
     room.roundStartAt = startAt;
     room.phraseId = phrase.id;
+    room.recentPhrases = [...(room.recentPhrases ?? []), phrase.id].slice(-RECENT_PHRASES);
     room.text = phrase.text;
     room.lives = LIVES_BY_DIFFICULTY[room.settings.difficulty] ?? 3;
     room.matchId ??= ulid(now);
@@ -420,7 +446,6 @@ export class RaceRoom extends DurableObject<Env> {
       slot.isReady = slot.bot !== null;
       if (slot.bot) slot.plan = planRun(phrase.text, slot.bot);
       this.bumpEpoch(slot);
-      if (slot.left) this.exitRace(slot, "dnf"); // conserva sus puntos, pero no se le espera
     }
 
     await this.persistence.enqueue({
@@ -443,6 +468,9 @@ export class RaceRoom extends DurableObject<Env> {
     if (room.settings.timeLimitSeconds > 0) {
       await this.timers.set("timeLimit", startAt + room.settings.timeLimitSeconds * 1000);
     }
+    // En carrera el margen es más corto que en la sala: quien ya faltaba no lo estira.
+    const grace = this.nextGrace();
+    if (Number.isFinite(grace)) await this.timers.set("grace", Math.max(now, grace));
     await this.save();
 
     for (const slot of this.slots) this.sockets.sendTo(slot, countdownView(room, slot));
@@ -517,8 +545,30 @@ export class RaceRoom extends DurableObject<Env> {
     slot.run.exitSeq = ++this.room.seq;
   }
 
-  private async closeRoundIfOver() {
-    if (isRoundOver(this.slots)) await this.closeRound();
+  /** Cierra la ronda si no hay a quién esperar, o la partida si solo queda uno. */
+  private async settle() {
+    if (this.starting) return; // se revisa al terminar de arrancar
+    const { phase } = this.room;
+    const survivor = soleSurvivor(this.room, this.slots);
+    if (phase === "countdown" || phase === "running") {
+      if (survivor || isRoundOver(this.slots)) await this.closeRound();
+    } else if (phase === "intermission" && survivor) {
+      await this.endByWalkover(survivor);
+    }
+  }
+
+  /** Se fueron todos entre rondas: no hay ronda que puntuar, solo partida que cerrar. */
+  private async endByWalkover(winner: Slot) {
+    const { room } = this;
+    const end = awardWalkover(room.lastRound!, winner);
+    room.phase = "ended";
+    room.lastRound = end;
+    room.standings = end.standings;
+    await this.persistence.enqueue(matchEndJob(room, this.slots, end));
+    await this.timers.clear("autoStart");
+    await this.save();
+    this.sockets.broadcast({ t: "roundEnd", ...end });
+    this.ctx.waitUntil(this.flush());
   }
 
   /**
@@ -608,8 +658,7 @@ export class RaceRoom extends DurableObject<Env> {
       if (slot.disconnectedAt === null || slot.gone || slot.left) continue;
       if (now < this.graceEnd(slot)) continue;
       if (this.room.phase === "lobby") slot.gone = true;
-      else slot.left = true;
-      this.exitRace(slot, "disconnected");
+      else slot.left = true; // puede volver, pero ya no cuenta como rival
     }
     ensureOwner(this.slots);
 
@@ -617,7 +666,7 @@ export class RaceRoom extends DurableObject<Env> {
     if (Number.isFinite(next)) await this.timers.set("grace", next);
     await this.save();
     this.broadcastPlayers();
-    await this.closeRoundIfOver();
+    await this.settle();
   }
 
   /** Ranked: nadie tiene que pulsar «iniciar», así que nadie puede bloquear la partida. */

@@ -1,9 +1,6 @@
-import type { PowerKind } from "../../../shared/protocol";
+import { MUD_MS, type PowerKind } from "../../../shared/protocol";
 import { delayBot } from "./bots";
 import type { Slot } from "./types";
-
-/** Cuánto dura parado quien recibe el lodo. */
-export const MUD_MS = 1500;
 
 export interface PowerResult {
   target: Slot;
@@ -50,7 +47,7 @@ export function usePower(
 function pickTarget(slots: readonly Slot[], me: Slot, elapsed: number): Slot | null {
   const mine = me.run!.typing.index;
   const rivals = slots.filter((s) =>
-    s !== me && s.run !== null && s.run.status === null && (s.run.typing.trippedUntil ?? 0) <= elapsed);
+    s !== me && s.connected && s.run !== null && s.run.status === null && (s.run.typing.trippedUntil ?? 0) <= elapsed);
   const gap = (s: Slot) => s.run!.typing.index - mine;
   const ahead = rivals.filter((s) => gap(s) >= 0).sort((a, b) => gap(a) - gap(b));
   const behind = rivals.filter((s) => gap(s) < 0).sort((a, b) => gap(b) - gap(a));

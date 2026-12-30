@@ -29,9 +29,13 @@ export function RoundActions({ room, end, onLeave }: Props) {
       {room.daily ? <DailyActions room={room} end={end} /> : !room.ranked && (isOwner ? (
         <button className="btn btn-primary btn-lg" onClick={() => room.send({ t: "rematch" })}>Revancha</button>
       ) : (
-        <p className="muted">Si el anfitrión pide revancha, sigues en la sala.</p>
+        <p className="muted">El anfitrión puede pedir la revancha.</p>
       ))}
-      <button className="btn btn-ghost btn-lg" onClick={onLeave}>Salir</button>
+      {room.ranked || room.daily || room.watching ? (
+        <button className="btn btn-ghost btn-lg" onClick={onLeave}>Salir</button>
+      ) : (
+        <button className="btn btn-ghost btn-lg" onClick={() => room.send({ t: "toLobby" })}>Volver a la sala</button>
+      )}
     </>
   );
 }

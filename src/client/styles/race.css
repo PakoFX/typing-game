@@ -62,7 +62,7 @@
 
 /* El carril: césped segado con raíl blanco arriba y abajo. */
 .lane-strip {
-  position: relative; height: 38px; overflow: hidden;
+  position: relative; height: 38px; overflow-x: clip; overflow-y: visible;
   border-top: 1px solid rgba(244, 241, 232, 0.22);
   border-bottom: 1px solid rgba(244, 241, 232, 0.22);
   background:
@@ -172,23 +172,16 @@ kbd {
   70% { transform: translate(-2px, 1px); }
 }
 
-/* El sprite. Se voltea porque el emoji mira a la izquierda y aquí se corre
-   hacia la derecha; el movimiento lo suaviza el navegador con una transición
-   sobre `left`, como en la versión original — se sentía mejor que interpolar
-   a mano en cada cuadro. */
-.horse-emoji {
-  display: inline-block;
-  line-height: 1;
-  transform: scaleX(-1);
-}
-
 /* El fantasma se posiciona cuadro a cuadro desde su grabación: una transición
    encima lo haría ir con retraso sobre su propio tiempo. */
 .lane-ghost { transition: none; }
 
-/* Montura y sombrero: el sombrero va encima, sin voltearse con el sprite. */
-.mount { position: relative; display: inline-block; line-height: 1; }
-.mount-hat { position: absolute; left: 50%; top: -0.3em; translate: -50% 0; font-size: 0.52em; }
+/* Montura y sombrero. La montura se voltea porque el dibujo mira a la izquierda
+   y aquí se corre a la derecha; el sombrero se coloca en src/client/lib/hats.ts. */
+.mount { position: relative; display: inline-block; flex: none; width: 1.2em; height: 1.2em; line-height: 1; vertical-align: middle; }
+.mount img { display: block; max-width: none; }
+.mount-body { width: 100%; height: 100%; transform: scaleX(-1); }
+.mount-hat { position: absolute; }
 .shield-mark { color: #8ecbff; margin-left: -4px; }
 .bot-mark { color: var(--chalk); margin-left: 4px; vertical-align: -2px; }
 
@@ -196,3 +189,53 @@ kbd {
 .powers { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin-bottom: 16px; }
 .power-ready { border-color: var(--sodium); color: var(--sodium); }
 .power-note { margin: 0; flex: 1 1 200px; color: var(--chalk); font-size: 0.88rem; }
+
+/* --- lodo --- */
+.mud-hit {
+  position: absolute; inset: 0; z-index: 3; overflow: hidden; pointer-events: none;
+  display: grid; place-items: center; padding: 12px 16px;
+  background: rgba(43, 25, 12, 0.88); border: 2px solid #a9713d;
+  animation: mud-in 0.16s ease-out;
+}
+.mud-hit p {
+  position: relative; margin: 0; display: flex; align-items: center; justify-content: center; gap: 10px;
+  max-width: 100%; overflow-wrap: anywhere; text-align: center;
+  font-family: var(--display); font-weight: 800; font-size: clamp(1.4rem, 5vw, 2.2rem);
+  line-height: 1.1; text-transform: uppercase; color: var(--rail);
+}
+.mud-hit p svg { flex: none; color: #e0a266; }
+@keyframes mud-in { from { opacity: 0; transform: scale(1.06); } }
+.mud-blob { position: absolute; background: #5b3719; border-radius: 47% 53% 60% 40% / 55% 42% 58% 45%; }
+.mud-blob:nth-child(1) { width: 150px; height: 96px; left: -34px; top: -30px; }
+.mud-blob:nth-child(2) { width: 120px; height: 84px; right: -22px; bottom: -26px; rotate: 24deg; }
+.mud-blob:nth-child(3) { width: 58px; height: 44px; right: 12%; top: -12px; rotate: -18deg; }
+.mud-blob:nth-child(4) { width: 46px; height: 38px; left: 14%; bottom: -8px; rotate: 40deg; }
+/* Lo que falta para poder teclear otra vez. */
+.mud-time {
+  position: absolute; left: 0; bottom: 0; width: 100%; height: 5px; background: var(--sodium);
+  transform-origin: left; animation: mud-time linear forwards;
+}
+@keyframes mud-time { to { transform: scaleX(0); } }
+
+/* Va montado en el borde de la frase: se ve sin tapar una sola letra. */
+.power-chip {
+  position: absolute; z-index: 2; top: -15px; left: 50%; translate: -50% 0; margin: 0;
+  display: flex; align-items: center; gap: 7px; width: max-content; max-width: calc(100% - 16px);
+  padding: 4px 12px; font-size: 0.9rem; font-weight: 600; line-height: 1.3; pointer-events: none;
+  background: #5b3719; border: 1px solid #a9713d; color: var(--rail);
+  animation: mud-in 0.16s ease-out;
+}
+.power-chip svg { flex: none; }
+.power-chip-shield { background: #17364d; border-color: #8ecbff; }
+
+.lane-mud { box-shadow: inset 0 0 0 2px #a9713d; }
+.lane-hit {
+  position: absolute; z-index: 1; top: 50%; left: 8px; translate: 0 -50%;
+  display: flex; align-items: center; gap: 5px; max-width: 48%; padding: 2px 8px;
+  background: #5b3719; color: var(--rail); font-size: 0.8rem; font-weight: 600;
+  white-space: nowrap;
+}
+.lane-hit svg { flex: none; }
+.lane-hit span { overflow: hidden; text-overflow: ellipsis; }
+.lane-hit-right { left: auto; right: 14px; }
+.lane-hit-blocked { background: #17364d; }

@@ -33,6 +33,9 @@ export interface RoomSettings {
 
 export type PowerKind = "mud" | "shield";
 
+/** Cuánto dura parado quien recibe el lodo. */
+export const MUD_MS = 1500;
+
 /** Palabras limpias seguidas que dan un poder. */
 export const STREAK_FOR_POWER = 4;
 
@@ -90,9 +93,13 @@ export type ClientMessage =
   | { t: "chat"; text: string }
   | { t: "addBot"; level: BotLevel }
   | { t: "removeBot"; slot: number }
-  /** Vuelve al lobby con la misma gente, al terminar la partida. */
+  /** Al terminar la partida, el anfitrión empieza otra con la misma gente. */
   | { t: "rematch" }
+  /** Al terminar la partida, cualquier jugador lleva a todos de vuelta a la sala. */
+  | { t: "toLobby" }
   | { t: "power"; kind: PowerKind }
+  /** Se rinde en esta ronda, pero sigue en la partida. */
+  | { t: "giveUp" }
   | { t: "leave" };
 
 // ------------------------------------------------------- servidor → cliente
@@ -154,6 +161,8 @@ export interface RoundEndView {
   standings: StandingView[];
   hasNextRound: boolean;
   totalRounds: number;
+  /** Quien ganó la partida porque todos sus rivales se fueron. */
+  walkover?: number | null;
 }
 
 export type ServerMessage =
@@ -244,6 +253,9 @@ export function parseClientMessage(raw: unknown): ClientMessage | null {
     case "rematch":
       return { t: "rematch" };
 
+    case "toLobby":
+      return { t: "toLobby" };
+
     case "addBot":
       return typeof data.level === "string" && Object.hasOwn(BOT_WPM, data.level)
         ? { t: "addBot", level: data.level as BotLevel }
@@ -267,6 +279,9 @@ export function parseClientMessage(raw: unknown): ClientMessage | null {
 
     case "chat":
       return typeof data.text === "string" ? { t: "chat", text: data.text } : null;
+
+    case "giveUp":
+      return { t: "giveUp" };
 
     case "leave":
       return { t: "leave" };
@@ -293,6 +308,8 @@ export interface QueueStatus {
   status: "queued" | "matched" | "idle";
   roomCode: string | null;
   waiting: number;
+  /** Cuánto falta para que basten 2 jugadores; 0 si ya bastan, null fuera de la cola. */
+  pairInMs: number | null;
 }
 
 /** Respuesta de /api/daily. */

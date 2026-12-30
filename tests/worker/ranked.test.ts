@@ -42,6 +42,28 @@ describe("matchmaker", () => {
     expect((await m.join("u1", 1200, "S")).status).toBe("queued");
   });
 
+  test("avisa cuánto falta para que basten 2, y arranca en ese momento", async () => {
+    const m = mm("d");
+    const inner = <T>(fn: (q: { queue: Waiting[]; alarm(): Promise<void> }, s: DurableObjectState) => T | Promise<T>) =>
+      runInDurableObject(m, (instance, state) => fn(instance as never, state));
+    expect((await m.join("u1", 1200, "S")).pairInMs).toBe(45_000);
+    // u1 ya llevaba 44 s: el contador es el mismo para quien llega después.
+    await inner((q) => { q.queue[0]!.since -= 44_000; });
+    const second = await m.join("u2", 1200, "S");
+    expect(second).toMatchObject({ status: "queued", waiting: 2 });
+    expect(second.pairInMs).toBeLessThanOrEqual(1000);
+    await inner(async (q, state) => {
+      await state.storage.deleteAlarm();
+      await q.alarm(); // todavía no: programa la siguiente revisión
+      expect(q.queue).toHaveLength(2);
+      expect(await state.storage.getAlarm()).toBe(q.queue[0]!.since + 45_000);
+      q.queue[0]!.since -= 1000;
+      await q.alarm();
+    });
+    expect(await m.status("u1")).toMatchObject({ status: "matched", pairInMs: null });
+    expect((await m.status("u2")).status).toBe("matched");
+  });
+
   test("una partida que nadie abre no atrapa a sus jugadores", async () => {
     const m = mm("c");
     for (const u of ["u1", "u2", "u3"]) await m.join(u, 1200, "S");

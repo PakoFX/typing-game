@@ -32,7 +32,7 @@ export function RoomSession({ entry, onExit }: { entry: RoomEntry; onExit: () =>
       {room.watching && !room.lastRound ? <Watch room={room} onLeave={leave} /> :
       room.round && room.official ? (
         <Race key={room.round.startAt} room={room} round={room.round}
-          official={room.official} onAbandon={leave} />
+          official={room.official} onGiveUp={() => room.send({ t: "giveUp" })} onLeave={leave} />
       ) : room.lastRound ? (
         <Results room={room} end={room.lastRound} onLeave={leave} />
       ) : room.phase === "scoring" ? (
