@@ -41,6 +41,8 @@ export const STREAK_FOR_POWER = 4;
 
 /** Velocidad media de cada nivel de bot. */
 export const BOT_WPM = { facil: 25, normal: 45, dificil: 75, leyenda: 110 } as const;
+/** Precisión media de cada nivel de bot. */
+export const BOT_ACCURACY = { facil: 0.7, normal: 0.82, dificil: 0.91, leyenda: 0.97 } as const;
 export type BotLevel = keyof typeof BOT_WPM;
 
 export const DEFAULT_SETTINGS: RoomSettings = {

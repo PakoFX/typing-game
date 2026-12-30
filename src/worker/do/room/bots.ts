@@ -1,7 +1,7 @@
 import { ghostCharAt } from "../../../shared/ghost";
 import { STABLE } from "../../../shared/stable";
-import { BOT_WPM, type BotLevel } from "../../../shared/protocol";
-import { charsOf } from "../../../shared/typing-rules";
+import { BOT_ACCURACY, BOT_WPM, type BotLevel } from "../../../shared/protocol";
+import { charsOf, type TypingConfig } from "../../../shared/typing-rules";
 import { createSlot } from "./lobby";
 import type { Slot } from "./types";
 
@@ -24,12 +24,33 @@ export function createBot(slots: readonly Slot[], level: BotLevel): Slot | null 
 
 const pick = <T>(list: readonly T[]): T | undefined => list[Math.floor(Math.random() * list.length)];
 
-/** Momento de cada tecla. Más lento al empezar palabra, con variación humana. */
-export function planRun(text: string, level: BotLevel, random = Math.random): number[] {
+/**
+ * En qué letras se equivoca, en orden; una letra puede salir varias veces.
+ * Nunca tantas como para quedar eliminado: siempre termina la carrera. No tropieza,
+ * porque lo que pierde al fallar ya va incluido en la velocidad de su nivel.
+ */
+export function planMistakes({ text, mode, lives }: TypingConfig, level: BotLevel, random = Math.random): number[] {
+  const max = mode === "sudden_death" ? 0 : mode === "vidas" ? lives - 1 : Infinity;
+  const rate = (1 - BOT_ACCURACY[level]) * (0.8 + random() * 0.4);
+  const mistakes = charsOf(text).flatMap((_, i) => {
+    let here = 0;
+    while (random() < rate) here += 1;
+    return Array<number>(here).fill(i);
+  });
+  // Si hay que quitar, al azar: recortar el final dejaría limpia la última parte.
+  while (mistakes.length > max) mistakes.splice(Math.floor(random() * mistakes.length), 1);
+  return mistakes;
+}
+
+/** Momento de cada tecla. Más lento al empezar palabra y donde se equivoca, con variación humana. */
+export function planRun(
+  text: string, level: BotLevel, mistakes: readonly number[] = [], random = Math.random,
+): number[] {
   const chars = charsOf(text);
   // El buen o mal día del bot: sin esto ganaría siempre el mismo nivel.
   const wpm = BOT_WPM[level] * (0.88 + random() * 0.24);
   const weights = chars.map((_, i) => (chars[i - 1] === " " ? 1.5 : 0.9) * (0.6 + random() * 0.8));
+  for (const i of mistakes) weights[i]! += 1;
   const scale = (chars.length * 60_000) / (wpm * 5) / weights.reduce((a, b) => a + b, 0);
   let at = 0;
   return weights.map((w) => Math.round((at += w * scale)));
@@ -46,7 +67,9 @@ export function advanceBots(slots: readonly Slot[], elapsed: number): Slot[] {
     const index = ghostCharAt(slot.plan, elapsed);
     const { trippedUntil } = run.typing;
     const free = trippedUntil !== null && elapsed >= trippedUntil;
-    run.typing = { ...run.typing, index, ...(free ? { state: "normal", trippedUntil: null } : {}) };
+    const errors = slot.mistakes.filter((at) => at < index).length;
+    const lives = Math.max(0, run.typing.lives - (errors - run.typing.errors));
+    run.typing = { ...run.typing, index, errors, lives, ...(free ? { state: "normal", trippedUntil: null } : {}) };
     if (index >= slot.plan.length) arrived.push(slot);
   }
   return arrived.sort((a, b) => planEnd(a) - planEnd(b));

@@ -2,6 +2,12 @@
 
 La versión vigente aparece al pie de la página y sale de `package.json`. El primer número cambia con una reescritura, el segundo con funciones nuevas y el tercero con correcciones.
 
+## 1.6.2
+
+- En la sala puedes cambiar de personaje y sombrero sin volver al menú, y todos ven el de cada quien.
+- Los bots también se equivocan: 70 % de precisión media en Tranquilo, 82 % en Normal, 91 % en Rápido y 97 % en Leyenda.
+- Los bots vuelven a mostrar su punto de color bajo la letra por la que van.
+
 ## 1.6.1
 
 - En las salas con poderes, antes de la primera carrera se explica qué hace el lodo y qué hace el escudo.

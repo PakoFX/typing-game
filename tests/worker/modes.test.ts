@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import { roomCode } from "../../src/shared/ids";
-import { STREAK_FOR_POWER } from "../../src/shared/protocol";
+import { BOT_ACCURACY, STREAK_FOR_POWER, type BotLevel } from "../../src/shared/protocol";
+import { computeAccuracy } from "../../src/shared/wpm";
 import { dailyPhrase, mexicoDay } from "../../src/worker/lib/daily";
-import { planRun } from "../../src/worker/do/room/bots";
+import { planMistakes, planRun } from "../../src/worker/do/room/bots";
 import { pickPhrase } from "../../src/worker/do/room/phrases";
 import { createUser, env, inside, join, one, openGate, ORIGIN, tryJoin, until, worker } from "./helpers";
 
@@ -19,6 +20,38 @@ describe("bots", () => {
       const real = text.length / 5 / (plan.at(-1)! / 60_000);
       expect(Math.abs(real - wpm) / wpm).toBeLessThan(0.13);
     }
+  });
+
+  test("se equivocan según su nivel, sin cambiar su velocidad ni quedar fuera", () => {
+    const text = "palabra ".repeat(25);
+    for (const [level, expected] of Object.entries(BOT_ACCURACY)) {
+      let sum = 0;
+      for (let i = 0; i < 200; i++) {
+        sum += computeAccuracy(text.length, planMistakes({ text, mode: "normal", lives: 0 }, level as BotLevel).length);
+      }
+      expect(Math.abs(sum / 200 - expected)).toBeLessThan(0.02);
+    }
+    for (let i = 0; i < 50; i++) {
+      expect(planMistakes({ text, mode: "sudden_death", lives: 0 }, "facil")).toEqual([]);
+      expect(planMistakes({ text, mode: "vidas", lives: 3 }, "facil").length).toBeLessThanOrEqual(2);
+    }
+    const plan = planRun(text, "facil", planMistakes({ text, mode: "normal", lives: 0 }, "facil"));
+    expect(Math.abs(text.length / 5 / (plan.at(-1)! / 60_000) - 25) / 25).toBeLessThan(0.13);
+  });
+
+  test("sus errores bajan la precisión y las vidas que se ven", async () => {
+    const ana = await join(code, "Ana");
+    ana.send({ t: "settings", settings: { mode: "vidas", difficulty: "normal" } });
+    ana.send({ t: "addBot", level: "leyenda" });
+    ana.send({ t: "start" });
+    const { text, epoch } = await ana.wait("countdown");
+    await openGate(code, 1_000);
+    await inside(code, (r) => { r.slots[1]!.mistakes = [0, 3]; r.room.roundStartAt! -= 200_000; });
+    ana.type(text, epoch);
+    const bot = (await ana.wait("roundEnd")).results.find((r) => r.slot === 1)!;
+    expect(bot).toMatchObject({ status: "finished", errors: 2 });
+    expect(bot.accuracy).toBeLessThan(1);
+    expect(await inside(code, (r) => r.slots[1]!.run!.typing.lives)).toBe(1);
   });
 
   test("solo el dueño los agrega; ceden su lugar a una persona", async () => {
@@ -327,6 +360,14 @@ test("el establo solo deja ponerse lo ganado, y se ve en la sala", async () => {
   const first = new Promise<string>((ok) => ws.addEventListener("message", (e) => ok(String(e.data)), { once: true }));
   ws.accept();
   expect(JSON.parse(await first).players[0]).toMatchObject({ mount: "tortuga", hat: "gorra" });
+
+  // Y ya dentro, el cambio le llega a los demás sin volver a entrar.
+  const beto = await join(code, "Beto");
+  expect((await post("/api/stable", { mount: "caballo", room: code }, cookie)).status).toBe(200);
+  await until(() => beto.last("players")?.players[0]?.mount === "caballo", "cambio de montura");
+  expect((await post("/api/stable", { mount: "unicornio", room: code }, cookie)).status).toBe(403);
+  expect((await post("/api/stable", { hat: "ninguno", room: "ZZZZZZ" }, cookie)).status).toBe(200); // otra sala: solo se guarda
+  expect(await inside(code, (r) => r.slots.map((x) => [x.mount, x.hat]))).toEqual([["caballo", "gorra"], ["caballo", "ninguno"]]);
   ws.close();
 });
 

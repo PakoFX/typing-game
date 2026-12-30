@@ -1,5 +1,6 @@
 import type { Env } from "../index";
 import { fail, isSameOrigin } from "../lib/http";
+import { roomStub } from "../lib/rooms";
 import { ensureGuestId, getSessionUser } from "../lib/session";
 import { matchmaker } from "./ranked";
 
@@ -48,9 +49,7 @@ export async function handleRoomSocket(request: Request, env: Env, ctx: Executio
   headers.set("x-hat", user?.hat ?? "");
   headers.set("x-watch", watch ? "1" : "");
 
-  // Aparte de las casuales: nadie puede abrir antes una con el código que emparejó el Matchmaker.
-  const stub = env.RACE_ROOM.get(env.RACE_ROOM.idFromName(ranked ? `ranked:${code}` : code));
-  const res = await stub.fetch(new Request(url, { headers, method: request.method }));
+  const res = await roomStub(env, code, ranked !== null).fetch(new Request(url, { headers, method: request.method }));
 
   // Sin esta cookie, un invitado nuevo que se reconecta sería otro jugador.
   if (!res.webSocket || !guest?.setCookie) return res;

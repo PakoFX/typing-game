@@ -60,7 +60,7 @@ export function scoreRound(room: RoomState, slots: readonly Slot[]): RoundEndVie
       status: run.status,
       finishMs: run.status === "finished" ? run.finishMs : null,
       finishSeq: run.finishSeq,
-      charsTyped: run.typing.index,
+      charsTyped: Math.floor(run.typing.index), // un bot puede ir a media letra
       exitSeq: run.exitSeq,
     };
   });
@@ -74,7 +74,8 @@ export function scoreRound(room: RoomState, slots: readonly Slot[]): RoundEndVie
 
   const results: RoundResultView[] = ranked.map((r) => {
     const s = bySlot.get(r.slot)!;
-    const { index, errors } = s.run!.typing;
+    const { errors } = s.run!.typing;
+    const index = Math.floor(s.run!.typing.index);
     const finished = r.status === "finished";
     // El WPM sale del recuento del servidor. El del cliente no se guarda jamás.
     const wpm = finished ? computeWpm(total, r.finishMs ?? 0) : 0;

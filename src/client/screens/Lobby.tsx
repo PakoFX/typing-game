@@ -4,9 +4,10 @@ import { useRef, useState } from "react";
 import { Chat } from "../components/Chat";
 import { Credits } from "../components/Credits";
 import {
-  CheckCircle, ClipboardText, Crown, Eye, Gear, Hourglass, PaintBrush, Robot, X,
+  CheckCircle, ClipboardText, Crown, Eye, Gear, HorseIcon, Hourglass, PaintBrush, Robot, X,
 } from "../components/icons";
 import { SaddleNumber, Silks } from "../components/Silks";
+import { useWardrobe, Wardrobe } from "../components/Wardrobe";
 import { copyToClipboard, inviteUrl, watchUrl } from "../lib/links";
 import type { RoomModel } from "../state/useRoomConnection";
 
@@ -194,9 +195,13 @@ function RoomRules({ room, isOwner }: { room: RoomModel; isOwner: boolean }) {
   );
 }
 
+function Dresser({ room }: { room: RoomModel }) {
+  return <Wardrobe wardrobe={useWardrobe({ code: room.roomCode, ranked: room.ranked })} className="dresser" />;
+}
 
 function Participants({ room }: { room: RoomModel }) {
   const [name, setName] = useState("");
+  const [dressing, setDressing] = useState(false);
   const me = room.players.find(p => p.slot === room.mySlot);
   const usedColors = new Set(room.players.filter(p => p.slot !== room.mySlot).map(p => p.color));
   return (
@@ -210,6 +215,7 @@ function Participants({ room }: { room: RoomModel }) {
           <li key={p.slot} className={p.slot === room.mySlot ? "me" : ""}>
             <SaddleNumber slot={p.slot} color={p.color} />
             <Silks slot={p.slot} color={p.color} size={24} title={`Colores de ${p.nickname}`} />
+            <HorseIcon slot={p.slot} size={24} mount={p.mount} hat={p.hat} />
             <span className="player-name">{p.nickname}</span>
             {p.isOwner && <Crown size={14} weight="fill" className="owner-mark" />}
             {p.isBot && <span className="tag">bot</span>}
@@ -264,6 +270,20 @@ function Participants({ room }: { room: RoomModel }) {
           </button>
         ))}
       </div>
+
+      {me && (
+        <div className="row skins">
+          <span className="row-label">
+            <HorseIcon slot={me.slot} size={30} mount={me.mount} hat={me.hat} /> Tu personaje
+          </span>
+          {me.isGuest ? <span className="muted">Con una cuenta ganas monturas y sombreros.</span> : (
+            <button className="btn btn-sm btn-ghost" aria-expanded={dressing} onClick={() => setDressing(!dressing)}>
+              {dressing ? "Cerrar" : "Cambiar personaje y gorro"}
+            </button>
+          )}
+        </div>
+      )}
+      {me && !me.isGuest && dressing && <Dresser room={room} />}
     </section>
   );
 }

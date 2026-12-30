@@ -13,7 +13,7 @@ import {
   sanitizeSettings, uniqueNickname,
 } from "./room/lobby";
 import { dailyPhrase } from "../lib/daily";
-import { advanceBots, createBot, isRacingBot, planEnd, planRun } from "./room/bots";
+import { advanceBots, createBot, isRacingBot, planEnd, planMistakes, planRun } from "./room/bots";
 import { usePower } from "./room/powers";
 import { countPhraseUse, pickPhrase, RECENT_PHRASES } from "./room/phrases";
 import { closingJobs, matchEndJob } from "./room/closing";
@@ -245,6 +245,16 @@ export class RaceRoom extends DurableObject<Env> {
     }
   }
 
+  /** Se cambió en el establo estando en la sala. El Worker ya comprobó que se lo ganó. */
+  async dress(userId: string, mount: string, hat: string): Promise<void> {
+    const slot = this.slots.find((s) => s.userId === userId && !s.gone);
+    if (!slot) return;
+    slot.mount = mount;
+    slot.hat = hat;
+    await this.save();
+    this.broadcastPlayers();
+  }
+
   /** Cambios que solo valen antes de empezar. */
   private async handleLobby(
     slot: Slot,
@@ -446,7 +456,10 @@ export class RaceRoom extends DurableObject<Env> {
     for (const slot of this.slots) {
       slot.run = newRun(this.typingConfig());
       slot.isReady = slot.bot !== null;
-      if (slot.bot) slot.plan = planRun(phrase.text, slot.bot);
+      if (slot.bot) {
+        slot.mistakes = planMistakes(this.typingConfig(), slot.bot);
+        slot.plan = planRun(phrase.text, slot.bot, slot.mistakes);
+      }
       this.bumpEpoch(slot);
     }
 

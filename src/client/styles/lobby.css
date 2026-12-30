@@ -91,3 +91,8 @@
 .shelf-emoji { font-size: 1.9rem; line-height: 1.2; }
 .shelf-emoji img { display: block; width: 1.2em; height: 1.2em; margin: 0 auto; }
 .shelf-item small { color: var(--chalk); font-size: 0.74rem; }
+
+/* El establo, dentro de la sala. */
+.skins .row-label { gap: 10px; }
+.dresser { margin-top: 14px; }
+.dresser .panel-head h3 { font-size: 1.05rem; }

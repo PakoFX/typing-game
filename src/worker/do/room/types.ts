@@ -56,6 +56,8 @@ export interface Slot {
   bot: BotLevel | null;
   /** Solo bots: el instante de cada tecla en esta ronda. */
   plan: number[];
+  /** Letras donde falla el bot. */
+  mistakes: number[];
 }
 
 export interface RoomState {

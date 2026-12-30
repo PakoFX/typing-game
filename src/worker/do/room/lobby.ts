@@ -33,7 +33,7 @@ export function emptyRoom(now: number): RoomState {
   };
 }
 
-export const SLOT_DEFAULTS = { mount: DEFAULT_MOUNT, hat: NO_HAT, bot: null, plan: [] as number[] };
+export const SLOT_DEFAULTS = { mount: DEFAULT_MOUNT, hat: NO_HAT, bot: null, plan: [] as number[], mistakes: [] as number[] };
 
 export interface Identity {
   userId: string | null;
