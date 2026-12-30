@@ -77,6 +77,11 @@ export async function enterRoom(request: Request, env: Env, user: SessionUser | 
   const who = { userId: user?.id ?? null, guestId: guest?.id ?? null };
   const refusal = await roomStub(env, code, false).enter(who, password, body.watch === true);
   if (refusal === "wrong_password") await recordFailure(env, bucket);
+  // Si la sala se cerró sin poder avisar, quien la toca limpia la lista. Una recién
+  // creada no corre riesgo: solo se borra lo que no se ha renovado hace un momento.
+  if (refusal === "not_found") {
+    await env.DB.prepare("DELETE FROM open_rooms WHERE code = ? AND updated_at < ?").bind(code, Date.now() - 10_000).run();
+  }
 
   const res = refusal ? fail(REFUSALS[refusal][0], REFUSALS[refusal][1], { reason: refusal }) : json({ ok: true });
   // Al invitado se le reconoce por esta cookie al abrir el socket.

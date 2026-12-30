@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import useSWR from "swr";
+import useSWR, { mutate } from "swr";
 import type { View } from "../App";
 import type { RoomEntry } from "../engine/RaceSocket";
 import { AccessSelect, PasswordInput } from "../components/AccessPicker";
@@ -141,7 +141,7 @@ function RoomEntryForm({ me, nickname, setNickname, entrance, onEnter }: {
         <button className="btn btn-ghost" onClick={() => void entrance.enter(joinCode, true)}>Mirar</button>
       </div>
 
-      {entrance.error && <p className="error" role="alert"><Warning size={15} weight="fill" /> {entrance.error}</p>}
+      {entrance.error && !entrance.asking && <p className="error" role="alert"><Warning size={15} weight="fill" /> {entrance.error}</p>}
 
       {!me?.user && (
         <p className="hint">
@@ -167,6 +167,7 @@ function PasswordPrompt({ entrance }: { entrance: Entrance }) {
         <button className="btn btn-primary" disabled={!password.trim()}>Entrar</button>
         <button type="button" className="btn btn-ghost" onClick={entrance.cancel}>Cancelar</button>
       </div>
+      {entrance.error && <p className="error" role="alert"><Warning size={15} weight="fill" /> {entrance.error}</p>}
     </form>
   );
 }
@@ -199,6 +200,7 @@ function useEntrance(displayName: string, onEnter: (entry: RoomEntry) => void) {
       await post("/api/rooms/enter", { room: code, watch, password });
       onEnter({ roomCode: code, name: displayName, create: false, watch });
     } catch (err) {
+      void mutate("/api/rooms"); // lo que decía la lista ya no era cierto
       if (err instanceof ApiError && err.reason === "password_required") setAsking({ code, watch });
       else {
         // Con la contraseña mal se vuelve a intentar ahí mismo; lo demás ya no se arregla con ella.

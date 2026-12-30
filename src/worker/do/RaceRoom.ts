@@ -19,7 +19,7 @@ import { hashPassword, verifyPassword } from "../lib/password";
 import { dailyPhrase } from "../lib/daily";
 import { advanceBots, createBot, isRacingBot, planEnd, planMistakes, planRun } from "./room/bots";
 import { usePower } from "./room/powers";
-import { countPhraseUse, pickPhrase, RECENT_PHRASES } from "./room/phrases";
+import { countPhraseUse, phrasesSeenBy, pickPhrase, RECENT_PHRASES } from "./room/phrases";
 import { closingJobs, matchEndJob } from "./room/closing";
 import { RoomDirectory } from "./room/RoomDirectory";
 import { RoomPersistence } from "./room/RoomPersistence";
@@ -516,7 +516,13 @@ export class RaceRoom extends DurableObject<Env> {
 
   private async nextPhrase(): Promise<{ id: string; text: string } | null> {
     if (this.room.daily === null) {
-      return pickPhrase(this.env.DB, this.room.settings, this.room.recentPhrases);
+      const accounts = this.slots.flatMap((s) => (!s.gone && s.userId ? [s.userId] : []));
+      // Si el historial no se puede leer, se corre igual con lo que recuerda la sala.
+      const seen = await phrasesSeenBy(this.env.DB, accounts).catch((err) => {
+        console.error("no se pudo leer el historial de frases", err);
+        return [];
+      });
+      return pickPhrase(this.env.DB, this.room.settings, [...seen, ...(this.room.recentPhrases ?? [])]);
     }
     // Se vuelve a preguntar en cada intento: la sala pudo cruzar la medianoche.
     const phrase = await dailyPhrase(this.env.DB);
@@ -822,7 +828,8 @@ export class RaceRoom extends DurableObject<Env> {
     this.room.lastActivity = Date.now();
     this.keepReachable();
     await this.ctx.storage.put("state", { room: this.room, slots: this.slots });
-    this.ctx.waitUntil(this.directory.publish(this.room, this.slots));
+    const slots = this.slots.map((s) => (s.connected && !s.bot && !this.sockets.isOpen(s) ? { ...s, connected: false } : s));
+    this.ctx.waitUntil(this.directory.publish(this.room, slots));
   }
 
   /** Si la sala «solo amigos» la hereda un invitado, nadie más podría entrar: queda con el código. */

@@ -209,6 +209,27 @@ describe("frases sin repetir", () => {
     }
     expect(new Set(seen).size).toBe(3);
   });
+
+  test("una cuenta no repite en otra sala lo que ya corrió", async () => {
+    const id = await createUser("Lectora");
+    // Solo dos frases disponibles: por azar, repetir sería lo normal.
+    await env.DB.prepare(`UPDATE phrases SET active = 0 WHERE lang = 'en' AND category = 'ciencia' AND difficulty = 'facil'
+      AND id NOT IN (SELECT id FROM phrases WHERE lang = 'en' AND category = 'ciencia' AND difficulty = 'facil' LIMIT 2)`).run();
+    const seen: string[] = [];
+    for (const room of [`${code.slice(0, 5)}X`, `${code.slice(0, 5)}Y`, `${code.slice(0, 5)}Z`]) {
+      const ana = await join(room, "Ana", { user: id });
+      ana.send({ t: "settings", settings: { lang: "en", category: "ciencia", difficulty: "facil", totalRounds: 1 } });
+      ana.send({ t: "start" });
+      seen.push((await ana.wait("countdown")).phraseId);
+      await openGate(room);
+      await inside(room, (r) => r.onTimer("hardCap"));
+      await ana.wait("roundEnd");
+      await until(async () => !!await one("SELECT 1 FROM round_results r JOIN match_rounds m ON m.id = r.round_id WHERE r.user_id = ? AND m.phrase_id = ?", id, seen.at(-1)!), "guardada");
+    }
+    await env.DB.prepare("UPDATE phrases SET active = 1").run();
+    expect(seen[1]).not.toBe(seen[0]);
+    expect(seen[2]).toBe(seen[0]);
+  });
 });
 
 describe("espectadores", () => {

@@ -123,7 +123,10 @@ function Totals({ data }: { data: ProfileData }) {
   );
 }
 
-function History({ history }: { history: ProfileData["history"] }) {
+const HISTORY_STEP = 5;
+
+export function History({ history }: { history: ProfileData["history"] }) {
+  const [shown, setShown] = useState(HISTORY_STEP);
   return (
     <section className="panel">
       <div className="panel-head"><h3>Historial</h3></div>
@@ -136,7 +139,7 @@ function History({ history }: { history: ProfileData["history"] }) {
               <tr><th>Fecha</th><th>Modo</th><th>Pos.</th><th>Jugadores</th><th>WPM</th><th>Puntos</th><th>Elo</th></tr>
             </thead>
             <tbody>
-              {history.map((m) => (
+              {history.slice(0, shown).map((m) => (
                 <tr key={m.id}>
                   <td data-label="Fecha" className="muted">{new Date(m.started_at).toLocaleDateString("es")}</td>
                   <td data-label="Modo">{m.mode}</td>
@@ -152,6 +155,9 @@ function History({ history }: { history: ProfileData["history"] }) {
             </tbody>
           </table>
         </div>
+      )}
+      {history.length > shown && (
+        <button className="btn btn-ghost show-more" onClick={() => setShown(shown + HISTORY_STEP)}>Ver más</button>
       )}
     </section>
   );

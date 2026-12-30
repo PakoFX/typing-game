@@ -102,6 +102,7 @@ export interface Internals {
   onTimer(kind: string): Promise<void>;
   alarm(): Promise<void>;
   startNextRound(): Promise<void>;
+  sockets: { isOpen(slot: unknown): boolean };
   timers: { due: Record<string, number>; set(kind: string, at: number): Promise<void> };
   persistence: { drain(): Promise<void>; pending: boolean };
 }

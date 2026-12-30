@@ -66,9 +66,24 @@ describe("la lista de salas", () => {
     await listed("cerrada", (r) => r.length === 0);
   });
 
+  test("una sala que despierta sin nadie conectado no vuelve a la lista", async () => {
+    await setAccess(await join(code, "Ana"), "public");
+    await listed("sale", (r) => r.length === 1);
+    await inside(code, async (r) => { r.sockets.isOpen = () => false; await r.save(); });
+    await listed("se quita", (r) => r.length === 0);
+  });
+
   test("una fila olvidada no se enseña", async () => {
     await env.DB.prepare("INSERT INTO open_rooms VALUES ('VIEJA1','public','X',NULL,1,0,'lobby','{}','[]',?)")
       .bind(Date.now() - 46 * 60_000).run();
+    expect(await list()).toEqual([]);
+  });
+
+  test("tocar una sala que ya no existe la quita de la lista", async () => {
+    await env.DB.prepare("INSERT INTO open_rooms VALUES (?,'public','X',NULL,1,0,'lobby','{}','[]',?)")
+      .bind(code, Date.now() - 60_000).run();
+    expect(await list()).toHaveLength(1);
+    expect(await enter({})).toBe("not_found");
     expect(await list()).toEqual([]);
   });
 });

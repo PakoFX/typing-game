@@ -60,6 +60,11 @@ export class RoomSockets {
     this.messages.delete(slot.slot);
   }
 
+  /** Si de verdad hay alguien al otro lado: tras un reinicio, el estado guardado puede decir que sí sin que lo haya. */
+  isOpen(slot: Slot): boolean {
+    return this.ctx.getWebSockets(`slot:${slot.slot}`).length > 0;
+  }
+
   /** Admite a alguien que solo mira. False si ya no caben más. */
   acceptWatcher(ws: WebSocket): boolean {
     if (this.ctx.getWebSockets(WATCH).length >= MAX_WATCHERS) return false;

@@ -24,7 +24,7 @@
 
 | Modo | Cómo funciona |
 | --- | --- |
-| Sala privada | De 1 a 6 personas con un código o un enlace de invitación. Se puede jugar como invitado, sin cuenta, y completar la sala con bots de cuatro niveles |
+| Sala | De 1 a 6 personas. Puede ser pública, con contraseña, solo para amigos o solo con código o enlace. Se puede jugar como invitado, sin cuenta, y completar la sala con bots de cuatro niveles |
 | Ranked | Empareja a partir de 3 personas, o de 2 si la espera pasa de 45 segundos. Requiere cuenta. Las rondas empiezan solas |
 | Reto del día | La misma frase para todos, nueva cada medianoche del centro de México. Cuenta el mejor intento |
 | Contrarreloj | Una persona contra la grabación de su mejor marca en esa frase, o contra la de otra persona mediante un enlace |
@@ -36,7 +36,7 @@
 - Quien organiza la sala elige rondas (1, 3 o 5), idioma, categoría, dificultad, límite de tiempo y variante: normal, muerte súbita o por vidas (de 1 a 10).
 - Tres errores en la misma palabra provocan un tropiezo: un segundo sin poder teclear.
 - Cada ronda reparte 25, 18, 15, 12, 10 y 8 puntos según el orden de llegada. Quien no termina no suma.
-- En las salas privadas se pueden activar los poderes: cada palabra sin error da un punto; el lodo y el escudo cuestan 4, y el lodo para todos, 7. El lodo frena a un rival y el escudo lo detiene. Ninguno adelanta posiciones, y antes de la primera carrera se explica cómo se usan.
+- En las salas, menos en ranked, se pueden activar los poderes: cada palabra sin error da un punto; el lodo y el escudo cuestan 4, y el lodo para todos, 7. El lodo frena a un rival y el escudo lo detiene. Ninguno adelanta posiciones, y antes de la primera carrera se explica cómo se usan.
 - Quien pierde la conexión puede volver a la misma carrera mientras siga. No se le espera para terminarla, y si se van todos los rivales gana quien queda.
 - Al terminar, quien organiza puede pedir la revancha, y cualquier jugador puede llevar a todos de vuelta a la sala.
 - Quien pierde la conexión tiene 15 segundos para volver a la carrera con su avance.
@@ -44,6 +44,7 @@
 **Cuentas y clasificaciones**
 
 - Entrada con usuario y contraseña o con Google. El correo es opcional, permite recuperar la cuenta y no se muestra a nadie.
+- Amigos por usuario o desde la sala; se ve en qué sala están para unirse.
 - Cualquier cuenta se puede borrar desde su ficha.
 - Perfil con historial, promedio de palabras por minuto, precisión, victorias y podios.
 - Tablas de mejor marca, del día, de victorias y de ranked. Solo entran tiempos medidos por el servidor; los del contrarreloj son privados.

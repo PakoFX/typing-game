@@ -9,7 +9,7 @@
    Nada de esto es tema: cada elemento existe porque existe en una carrera.
    =========================================================================== */
 
-@import url("https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@500;700;900&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap");
+/* Las letras se cargan desde main.tsx: con @import, una red lenta dejaba la página en blanco. */
 
 :root {
   /* --- césped nocturno --- */
@@ -243,3 +243,5 @@ select:disabled { opacity: 0.4; }
 .soundbar:hover, .soundbar:focus-within { opacity: 1; }
 .soundbar .btn { font-size: 0.72rem; padding: 4px 10px; }
 .soundbar .btn[aria-pressed="true"] { color: var(--sodium); border-color: var(--sodium-deep); }
+
+.show-more { width: 100%; margin-top: 12px; }

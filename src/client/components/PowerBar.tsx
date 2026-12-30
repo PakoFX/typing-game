@@ -43,7 +43,7 @@ export function PowerBar({ room, typing }: { room: RoomModel; typing: boolean })
 
   return (
     <div className="powers">
-      <div className="points" role="img" aria-label={`${points} de ${MAX_POINTS} puntos`}>
+      <div className="power-points" role="img" aria-label={`${points} de ${MAX_POINTS} puntos`}>
         <span aria-hidden="true">{Array.from({ length: MAX_POINTS }, (_, i) =>
           <i key={i} className={i < points ? "on" : ""} />)}</span>
         <b aria-hidden="true">{points}</b>

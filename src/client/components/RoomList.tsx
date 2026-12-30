@@ -38,6 +38,8 @@ export function RoomList({ onEnter }: { onEnter: (code: string, watch: boolean) 
 
 function RoomRow({ room, onEnter }: { room: OpenRoom; onEnter: (code: string, watch: boolean) => void }) {
   const { settings: s } = room;
+  // Si quien la organiza es el único amigo dentro, su nombre ya está en la fila.
+  const others = room.friends.filter((name) => name !== room.host);
   const full = room.people >= MAX_PLAYERS;
   const rules = [
     CATEGORY_NAMES[s.category] ?? s.category, DIFFICULTY_NAMES[s.difficulty], s.lang === "en" ? "Inglés" : "Español",
@@ -50,7 +52,8 @@ function RoomRow({ room, onEnter }: { room: OpenRoom; onEnter: (code: string, wa
           <b>{room.host}</b>
           {room.access === "password" && <span className="tag"><Lock size={11} weight="fill" /> contraseña</span>}
           {room.access === "friends" && <span className="tag"><Users size={11} weight="fill" /> amigos</span>}
-          {room.friends.length > 0 && <span className="tag tag-friend">{room.friends.join(", ")} {room.friends.length > 1 ? "están" : "está"} aquí</span>}
+          {others.length < room.friends.length && <span className="tag tag-friend">amistad</span>}
+          {others.length > 0 && <span className="tag tag-friend">{others.join(", ")} {others.length > 1 ? "están" : "está"} aquí</span>}
         </p>
         <p className="muted">{rules}</p>
       </div>

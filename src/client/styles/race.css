@@ -221,12 +221,12 @@ kbd {
 /* --- poderes --- */
 .powers { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin-bottom: 16px; }
 /* Los siete puntos; la separación marca los cuatro del lodo y el escudo. */
-.points { flex: 1 0 100%; display: flex; align-items: center; gap: 10px; }
-.points span { display: flex; gap: 5px; }
-.points i { width: 26px; height: 9px; background: var(--turf-lit); border: 1px solid var(--turf-line); }
-.points i.on { background: var(--sodium); border-color: var(--sodium); }
-.points i:nth-child(4) { margin-right: 9px; }
-.points b { font-family: var(--mono); }
+.power-points { flex: 1 0 100%; display: flex; align-items: center; gap: 10px; }
+.power-points span { display: flex; gap: 5px; }
+.power-points i { width: 26px; height: 9px; background: var(--turf-lit); border: 1px solid var(--turf-line); }
+.power-points i.on { background: var(--sodium); border-color: var(--sodium); }
+.power-points i:nth-child(4) { margin-right: 9px; }
+.power-points b { font-family: var(--mono); }
 .power-cost { font-family: var(--mono); font-size: 0.85em; }
 .power-price { font-family: var(--mono); font-weight: 700; }
 .power-ready { border-color: var(--sodium); color: var(--sodium); }

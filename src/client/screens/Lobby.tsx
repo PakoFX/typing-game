@@ -196,7 +196,7 @@ function RoomRules({ room, isOwner }: { room: RoomModel; isOwner: boolean }) {
           <select value={room.settings.powers ? "si" : "no"} disabled={!isOwner}
                   onChange={(e) => patch({ powers: e.target.value === "si" })}>
             <option value="no">Sin poderes</option>
-            <option value="si">Lodo y escudo</option>
+            <option value="si">Con poderes</option>
           </select>
         </label>
       </div>

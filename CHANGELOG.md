@@ -2,6 +2,18 @@
 
 La versión vigente aparece al pie de la página y sale de `package.json`. El primer número cambia con una reescritura, el segundo con funciones nuevas y el tercero con correcciones.
 
+## 1.10.0
+
+- La portada muestra las salas abiertas, con quién las organiza, cuánta gente hay y sus reglas. Se entra o se mira con un botón.
+- Al abrir una sala se elige quién puede entrar: cualquiera, quien sepa la contraseña, solo amigos o solo con el código. Se puede cambiar desde la sala.
+- Amigos: se agregan por su usuario o desde la sala, y se ve en qué sala están para unirse. Hace falta cuenta.
+- Quien organiza puede sacar a alguien de la sala.
+- Los poderes ahora cuestan puntos: cada palabra sin error da uno, hasta siete. Lodo y escudo cuestan 4.
+- Poder nuevo, «Lodo a todos»: cuesta 7 puntos y detiene 2.5 segundos a todos los rivales.
+- 631 frases nuevas en español e inglés, y con cuenta ya no se repiten de una sala a otra hasta que pase un buen rato.
+- El historial de «Mi ficha» muestra 5 partidas y un botón «Ver más».
+- Con internet lento la página ya no se queda en blanco mientras llegan las letras.
+
 ## 1.9.1
 
 - Cuando alguien llega a la meta, se ve cuánto les queda a los que faltan antes de que se cierre la carrera (son 30 segundos, o menos si la sala tiene límite de tiempo).
