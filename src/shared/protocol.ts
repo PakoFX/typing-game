@@ -69,6 +69,8 @@ export interface PlayerView {
   isBot: boolean;
   /** Identificadores de src/shared/stable.ts. */
   mount: string;
+  /** La montura va teñida con `color`. */
+  tint: boolean;
   hat: string;
 }
 
@@ -78,6 +80,8 @@ export type ClientMessage =
   | { t: "ping"; n: number; tc: number }
   | { t: "setName"; name: string }
   | { t: "setColor"; color: string }
+  /** Teñir la montura con el color elegido, o dejarla al natural. */
+  | { t: "setTint"; on: boolean }
   | { t: "ready"; ready: boolean }
   | { t: "settings"; settings: Partial<RoomSettings> }
   | { t: "start" }
@@ -242,6 +246,9 @@ export function parseClientMessage(raw: unknown): ClientMessage | null {
       return typeof data.color === "string" && data.color.length <= 64
         ? { t: "setColor", color: data.color }
         : null;
+
+    case "setTint":
+      return typeof data.on === "boolean" ? { t: "setTint", on: data.on } : null;
 
     case "ready":
       return typeof data.ready === "boolean" ? { t: "ready", ready: data.ready } : null;

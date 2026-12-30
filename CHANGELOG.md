@@ -2,6 +2,10 @@
 
 La versión vigente aparece al pie de la página y sale de `package.json`. El primer número cambia con una reescritura, el segundo con funciones nuevas y el tercero con correcciones.
 
+## 1.8.0
+
+- Tu personaje puede ir «Natural» o «Con mi color», en la sala, la pista y la llegada. El juego recuerda tu elección.
+
 ## 1.7.0
 
 - El establo crece a 111 monturas y 14 sombreros y adornos, cada uno con su reto. Perro, gato y pollito son de todos desde el principio.

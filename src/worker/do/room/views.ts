@@ -24,6 +24,7 @@ export function playerViews(room: RoomState, slots: readonly Slot[]): PlayerView
       totalPoints: totals.get(s.slot) ?? 0,
       isBot: s.bot !== null,
       mount: s.mount,
+      tint: s.tint,
       hat: s.hat,
     }));
 }

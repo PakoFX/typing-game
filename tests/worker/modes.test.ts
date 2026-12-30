@@ -371,11 +371,24 @@ test("el establo solo deja ponerse lo ganado, y se ve en la sala", async () => {
   ws.close();
 });
 
+test("teñir la montura se ve en la sala y solo se cambia antes de empezar", async () => {
+  const ana = await join(code, "Ana");
+  const beto = await join(code, "Beto");
+  expect(beto.last("welcome")!.players[0]!.tint).toBe(false);
+  ana.send({ t: "setTint", on: true });
+  await until(() => beto.last("players")?.players[0]?.tint === true, "tinte");
+  ana.send({ t: "start" });
+  await beto.wait("countdown");
+  ana.send({ t: "setTint", on: false });
+  await new Promise((r) => setTimeout(r, 80));
+  expect(await inside(code, (r) => r.slots.map((s) => s.tint))).toEqual([true, false]);
+});
+
 test("una sala guardada por la versión anterior sigue abriendo", async () => {
   await join(code, "Ana");
   await inside(code, async (r, state) => {
     const { daily: _d, ...room } = r.room;
-    const slots = r.slots.map(({ bot: _b, plan: _p, mount: _m, hat: _h, ...s }) => s);
+    const slots = r.slots.map(({ bot: _b, plan: _p, mount: _m, hat: _h, tint: _t, ...s }) => s);
     await state.storage.put("state", { room, slots });
   });
   const { evictDurableObject } = await import("cloudflare:test");

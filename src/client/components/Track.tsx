@@ -70,7 +70,7 @@ export const Track = memo(function Track({ players, tick, textLength, mySlot, ma
                 ) : t?.done ? (
                   <Flag size={26} weight="fill" color={p.color} />
                 ) : (
-                  <HorseIcon slot={p.slot} size={26} mount={p.mount} hat={p.hat} />
+                  <HorseIcon slot={p.slot} size={26} mount={p.mount} hat={p.hat} tint={p.tint ? p.color : undefined} />
                 )}
                 {t?.shield && !t.done && <Shield size={13} weight="fill" className="shield-mark" />}
                 {t?.state === "nitro" && <Fire size={14} weight="fill" className="nitro-flame" />}

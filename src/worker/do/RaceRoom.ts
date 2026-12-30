@@ -258,7 +258,7 @@ export class RaceRoom extends DurableObject<Env> {
   /** Cambios que solo valen antes de empezar. */
   private async handleLobby(
     slot: Slot,
-    msg: Extract<ClientMessage, { t: "setName" | "setColor" | "ready" | "settings" | "addBot" | "removeBot" }>,
+    msg: Extract<ClientMessage, { t: "setName" | "setColor" | "setTint" | "ready" | "settings" | "addBot" | "removeBot" }>,
   ) {
     if (this.room.phase !== "lobby" || this.starting) return;
 
@@ -282,6 +282,8 @@ export class RaceRoom extends DurableObject<Env> {
     } else if (msg.t === "setColor") {
       if (!isColorFree(this.slots, msg.color, slot)) return;
       slot.color = msg.color;
+    } else if (msg.t === "setTint") {
+      slot.tint = msg.on;
     } else {
       slot.isReady = msg.ready;
     }

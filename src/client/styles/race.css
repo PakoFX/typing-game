@@ -203,9 +203,14 @@ kbd {
 
 /* Montura y sombrero. La montura se voltea porque el dibujo mira a la izquierda
    y aquí se corre a la derecha; el sombrero se coloca en src/client/lib/hats.ts. */
-.mount { position: relative; display: inline-block; flex: none; width: 1.2em; height: 1.2em; line-height: 1; vertical-align: middle; }
+.mount { position: relative; isolation: isolate; display: inline-block; flex: none; width: 1.2em; height: 1.2em; line-height: 1; vertical-align: middle; }
 .mount img { display: block; max-width: none; }
 .mount-body { width: 100%; height: 100%; transform: scaleX(-1); }
+/* Cambia el tono y respeta las luces y sombras del dibujo. */
+.mount-tint {
+  position: absolute; inset: 0; transform: scaleX(-1); mix-blend-mode: color;
+  mask-size: 100% 100%; mask-repeat: no-repeat;
+}
 .mount-hat { position: absolute; }
 .shield-mark { color: #8ecbff; margin-left: -4px; }
 .bot-mark { color: var(--chalk); margin-left: 4px; vertical-align: -2px; }

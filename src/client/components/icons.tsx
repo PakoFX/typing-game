@@ -81,6 +81,7 @@ export function HorseIcon({
   size = 32,
   mount = DEFAULT_MOUNT,
   hat,
+  tint,
 }: {
   /** El dorsal decide el tinte, igual que decide los colores de cuadra. */
   slot?: number;
@@ -89,14 +90,17 @@ export function HorseIcon({
   /** Identificadores del establo. */
   mount?: string;
   hat?: string;
+  /** Color con el que se tiñe la montura entera. Sin él va al natural. */
+  tint?: string;
 }) {
   const id = findItem("mount", mount)?.id ?? DEFAULT_MOUNT;
-  // Solo se tiñe el caballo: las demás monturas ya se distinguen entre sí.
-  const filter = id === DEFAULT_MOUNT ? TINTES[slot % TINTES.length] : undefined;
+  // Al natural solo cambia el caballo, por dorsal: las demás ya se distinguen entre sí.
+  const filter = id === DEFAULT_MOUNT && !tint ? TINTES[slot % TINTES.length] : undefined;
   const style = hatStyle(id, hat);
   return (
     <span className="mount" style={{ fontSize: size }} aria-hidden="true">
       <img className="mount-body" src={stableImage(id)} alt="" style={{ filter }} />
+      {tint && <i className="mount-tint" style={{ background: tint, maskImage: `url(${stableImage(id)})` }} />}
       {style && <img className="mount-hat" src={stableImage(hat!)} alt="" style={style} />}
     </span>
   );

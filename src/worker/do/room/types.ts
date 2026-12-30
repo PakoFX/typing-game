@@ -51,6 +51,7 @@ export interface Slot {
   /** WPM de cada ronda terminada, para la media de la partida. */
   wpms: number[];
   mount: string;
+  tint: boolean;
   hat: string;
   /** Null si es una persona. */
   bot: BotLevel | null;
