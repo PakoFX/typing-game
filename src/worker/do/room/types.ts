@@ -85,5 +85,7 @@ export interface RoomState {
   daily: string | null;
   history: RankedEntry[][];
   standings: StandingView[];
+  /** Cuándo se cierra la ronda en curso, desde que llega la primera persona. */
+  closesAt?: number | null;
   lastRound: RoundEndView | null;
 }

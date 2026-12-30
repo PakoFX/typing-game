@@ -318,6 +318,29 @@ describe("partida", () => {
     expect((await beto!.wait("countdown", seen)).round).toBe(2);
   });
 
+  test("la primera llegada avisa a todos cuándo se cierra, también a quien vuelve", async () => {
+    const { players: [ana, beto], cds, text } = await start("Ana", "Beto", "Caro");
+    await openGate(code);
+    ana!.type(text, cds[0]!.epoch);
+    const { closesAt } = await beto!.wait("finished");
+    expect(Math.abs(closesAt! - Date.now() - 30_000)).toBeLessThan(2_000);
+    expect(await inside(code, (r) => r.timers.due.finishGrace! - closesAt!)).toBe(0);
+    expect((await join(code, "Caro")).last("welcome")!.closesAt).toBe(closesAt);
+    // La segunda llegada no estira el plazo.
+    const seen = ana!.inbox.length;
+    beto!.type(text, cds[1]!.epoch);
+    expect((await ana!.wait("finished", seen)).closesAt).toBe(closesAt);
+  });
+
+  test("con límite de tiempo, la cuenta no promete más de lo que queda", async () => {
+    const { players: [ana], cds, text } = await start("Ana", "Beto");
+    await inside(code, (r) => { r.room.settings.timeLimitSeconds = 30; });
+    await openGate(code, 20_000);
+    ana!.type(text, cds[0]!.epoch);
+    const { closesAt } = await ana!.wait("finished");
+    expect(closesAt).toBe(await inside(code, (r) => r.room.roundStartAt! + 30_000));
+  });
+
   test("cierres simultáneos puntúan una sola vez", async () => {
     const { players: [ana, beto], cds, text } = await start("Ana", "Beto");
     await openGate(code);

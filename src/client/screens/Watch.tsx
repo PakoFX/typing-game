@@ -2,6 +2,7 @@ import { useMemo, useRef } from "react";
 import type { RoundView } from "../../shared/protocol";
 import { charsOf } from "../../shared/typing-rules";
 import { Chat } from "../components/Chat";
+import { LastCall } from "../components/LastCall";
 import { Phrase } from "../components/Phrase";
 import { Track } from "../components/Track";
 import { Eye } from "../components/icons";
@@ -47,7 +48,10 @@ function WatchRound({ room, round }: { room: RoomModel; round: RoundView }) {
       <Track players={room.players} tick={room.tick} textLength={charsOf(round.text).length}
         mySlot={-1} maxLives={room.settings.mode === "vidas" ? round.lives : 0} power={power} />
       <section className="typing-area">
-        <Phrase text={round.text} index={-1} markers={markers} onFocusInput={() => {}} />
+        <div className="phrase-box">
+          <Phrase text={round.text} index={-1} markers={markers} onFocusInput={() => {}} />
+          <LastCall room={room} />
+        </div>
       </section>
     </>
   );

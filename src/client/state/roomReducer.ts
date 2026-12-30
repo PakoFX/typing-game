@@ -21,6 +21,8 @@ export interface RoomState {
   tick: Map<number, TickPlayer>;
   round: RoundView | null;
   official: OfficialTyping | null;
+  /** Hora del servidor en que se cierra la ronda; null mientras no llegue nadie. */
+  closesAt: number | null;
   lastRound: RoundEndView | null;
   chat: ChatLine[];
   /** El último poder usado en la ronda. */
@@ -31,7 +33,7 @@ export function initialRoom(roomCode: string): RoomState {
   return {
     roomCode, status: "connecting", error: null, mySlot: -1, phase: "lobby",
     settings: DEFAULT_SETTINGS, ranked: false, daily: false, watching: false, players: [], tick: new Map(),
-    round: null, official: null, lastRound: null, chat: [], power: null,
+    round: null, official: null, closesAt: null, lastRound: null, chat: [], power: null,
   };
 }
 
@@ -58,7 +60,7 @@ export function roomReducer(s: RoomState, msg: Action): RoomState {
       const room: RoomState = {
         ...initialRoom(msg.roomCode), status: "open", phase: msg.phase,
         ranked: msg.ranked, daily: msg.daily, watching: msg.watching, mySlot: msg.you.slot, players: msg.players, settings: msg.settings,
-        round: msg.race && roundView(msg.race), lastRound: msg.lastRound,
+        round: msg.race && roundView(msg.race), closesAt: msg.closesAt ?? null, lastRound: msg.lastRound,
         chat: msg.roomCode === s.roomCode ? s.chat : [],
       };
       return msg.race ? adopt(room, msg.race) : room;
@@ -70,7 +72,7 @@ export function roomReducer(s: RoomState, msg: Action): RoomState {
     case "countdown":
       return adopt({
         ...s, phase: "countdown", settings: msg.settings, round: roundView(msg),
-        tick: new Map(), lastRound: null, error: null, power: null,
+        tick: new Map(), closesAt: null, lastRound: null, error: null, power: null,
       }, {
         epoch: msg.epoch,
         typing: initialState({ text: msg.text, mode: msg.settings.mode, lives: msg.lives }),
@@ -87,11 +89,11 @@ export function roomReducer(s: RoomState, msg: Action): RoomState {
         lives: s.round.lives, streak: 0, state: "normal", charge: false, shield: false, ...tick.get(msg.slot),
         slot: msg.slot, index: charsOf(s.round.text).length, done: true,
       });
-      return { ...s, tick };
+      return { ...s, tick, closesAt: msg.closesAt ?? s.closesAt };
     }
     case "roundEnd":
       return { ...s, phase: msg.hasNextRound ? "intermission" : "ended",
-        round: null, official: null, lastRound: msg };
+        round: null, official: null, closesAt: null, lastRound: msg };
     case "power":
       return { ...s, power: msg };
     case "chat":

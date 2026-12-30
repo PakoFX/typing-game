@@ -54,3 +54,15 @@ test("countdown y correction actualizan la época sin reiniciar el reloj", () =>
   expect(room.tick.get(2)?.index).toBe(0);
   expect(next.tick.get(2)?.index).toBe(1);
 });
+
+test("la cuenta para los que faltan empieza con la primera llegada y se borra al cerrar", () => {
+  const racing = roomReducer(initialRoom("SALA02"), { ...welcome, phase: "running", race: { ...round, epoch: 4, typing } });
+  expect(racing.closesAt).toBeNull();
+  const done = { t: "finished", slot: 1, rank: 1, finishMs: 1, wpm: 1 } as const;
+  const closing = roomReducer(racing, { ...done, closesAt: 900 });
+  expect(closing.closesAt).toBe(900);
+  // Un servidor anterior no la manda: no debe borrarla ni romper nada.
+  expect(roomReducer(closing, done).closesAt).toBe(900);
+  expect(roomReducer(closing, { ...lastRound, t: "roundEnd" }).closesAt).toBeNull();
+  expect(roomReducer(initialRoom("SALA02"), { ...welcome, phase: "running", closesAt: 900, race: { ...round, epoch: 4, typing } }).closesAt).toBe(900);
+});

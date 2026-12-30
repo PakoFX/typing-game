@@ -44,6 +44,8 @@ export const Track = memo(function Track({ players, tick, textLength, mySlot, ma
     <div className="track-list">
       {players.map((p) => {
         const t = tick.get(p.slot);
+        // Fuera de carrera ya no hay racha ni tropiezo que enseñar.
+        const state = t?.done ? "normal" : t?.state;
         const eliminated = t?.done && (t?.index ?? 0) < textLength;
         const mud = power?.kind === "mud" && power.to === p.slot ? power : null;
         return (
@@ -72,8 +74,8 @@ export const Track = memo(function Track({ players, tick, textLength, mySlot, ma
                 </span>
               )}
               <div
-                className={`lane-horse${t?.state === "nitro" ? " nitro" : ""}${
-                  t?.state === "tripped" ? " tripped" : ""
+                className={`lane-horse${state === "nitro" ? " nitro" : ""}${
+                  state === "tripped" ? " tripped" : ""
                 }`}
                 ref={(el) => {
                   if (el) laneRefs.current.set(p.slot, el);
@@ -88,7 +90,7 @@ export const Track = memo(function Track({ players, tick, textLength, mySlot, ma
                   <HorseIcon slot={p.slot} size={26} mount={p.mount} hat={p.hat} tint={p.tint ? p.color : undefined} run />
                 )}
                 {t?.shield && !t.done && <Shield size={13} weight="fill" className="shield-mark" />}
-                {t?.state === "nitro" && <Fire size={14} weight="fill" className="nitro-flame" />}
+                {state === "nitro" && <Fire size={14} weight="fill" className="nitro-flame" />}
               </div>
             </div>
           </div>

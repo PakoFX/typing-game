@@ -2,6 +2,11 @@
 
 La versión vigente aparece al pie de la página y sale de `package.json`. El primer número cambia con una reescritura, el segundo con funciones nuevas y el tercero con correcciones.
 
+## 1.9.1
+
+- Cuando alguien llega a la meta, se ve cuánto les queda a los que faltan antes de que se cierre la carrera (son 30 segundos, o menos si la sala tiene límite de tiempo).
+- La estela y la flama de la racha desaparecen al llegar a la meta.
+
 ## 1.9.0
 
 - En la sala, la pista y los resultados se ve quién juega en celular y quién en computadora.

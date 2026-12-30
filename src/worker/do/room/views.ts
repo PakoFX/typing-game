@@ -59,6 +59,7 @@ export function welcomeView(room: RoomState, slots: readonly Slot[], me: Slot | 
     ranked: room.ranked !== null,
     daily: room.daily !== null,
     watching: me === null,
+    closesAt: racing ? room.closesAt ?? null : null,
     race: racing && typing ? { ...roundView(room), epoch: me?.epoch ?? 0, typing } : null,
     lastRound: room.phase === "intermission" || room.phase === "ended" ? room.lastRound : null,
   };

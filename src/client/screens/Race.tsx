@@ -3,6 +3,7 @@ import type { OfficialTyping, RoundView } from "../../shared/protocol";
 import { charsOf } from "../../shared/typing-rules";
 import { computeWpm } from "../../shared/wpm";
 import { Chat } from "../components/Chat";
+import { LastCall } from "../components/LastCall";
 import { Phrase } from "../components/Phrase";
 import { Track } from "../components/Track";
 import { PowerGuide } from "../components/PowerGuide";
@@ -82,8 +83,11 @@ export function Race({ room, round, official, onGiveUp, onLeave }: Props) {
 
       <section className="typing-area">
         {room.settings.powers && <PowerHit room={room} />}
-        <Phrase text={round.text} index={typing.index} state={typing.state}
-          markers={markers} hit={hit} onFocusInput={focusTyping} />
+        <div className="phrase-box">
+          <Phrase text={round.text} index={typing.index} state={typing.state}
+            markers={markers} hit={hit} onFocusInput={focusTyping} />
+          <LastCall room={room} />
+        </div>
         <input
           ref={hiddenRef} readOnly={!running} className="hidden-input" onFocus={focusTyping}
           autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}

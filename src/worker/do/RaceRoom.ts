@@ -480,6 +480,7 @@ export class RaceRoom extends DurableObject<Env> {
         phraseId: phrase.id, startedAt: startAt,
       },
     });
+    room.closesAt = null;
     await this.timers.clear(...ROUND_TIMERS, "autoStart");
     await this.timers.set("gun", startAt);
     await this.timers.set("hardCap", startAt + ROUND_HARD_CAP_MS);
@@ -535,11 +536,13 @@ export class RaceRoom extends DurableObject<Env> {
   /** El sello de llegada lo pone el servidor, con SU reloj, para todos por igual. */
   private async finish(slot: Slot, elapsed: number) {
     this.moveBots(elapsed); // los que ya habían llegado, antes que esta persona
-    this.stampFinish(slot, Math.max(0, elapsed));
 
     // Un bot rápido no puede dejar sin tiempo a quien va despacio.
-    const people = this.slots.filter((s) => s.bot === null && s.run?.status === "finished").length;
-    if (people === 1) await this.timers.set("finishGrace", Date.now() + FINISH_GRACE_MS);
+    const isFirst = !this.slots.some((s) => s.bot === null && s.run?.status === "finished");
+    const graceEnd = Date.now() + FINISH_GRACE_MS;
+    if (isFirst) this.room.closesAt = Math.min(graceEnd, this.room.roundStartAt! + this.roundLimit());
+    this.stampFinish(slot, Math.max(0, elapsed));
+    if (isFirst) await this.timers.set("finishGrace", graceEnd);
   }
 
   private stampFinish(slot: Slot, finishMs: number) {
@@ -552,6 +555,7 @@ export class RaceRoom extends DurableObject<Env> {
       slot: slot.slot,
       rank: this.slots.filter((s) => s.run?.status === "finished").length,
       finishMs: run.finishMs,
+      closesAt: this.room.closesAt ?? null,
       wpm: computeWpm(charsOf(this.room.text ?? "").length, run.finishMs),
     });
   }

@@ -261,6 +261,21 @@ kbd {
 .power-chip svg { flex: none; }
 .power-chip-shield { background: #17364d; border-color: #8ecbff; }
 
+/* Cuenta para los que faltan: en el borde de abajo, para no chocar con los poderes ni mover la frase. */
+.phrase-box { position: relative; }
+.phrase-box:has(.last-call) ~ .typing-hint { margin-top: 26px; }
+.last-call {
+  position: absolute; z-index: 2; bottom: -17px; left: 50%; translate: -50% 0; margin: 0;
+  display: flex; align-items: center; gap: 7px; width: max-content; max-width: calc(100% - 16px);
+  padding: 4px 12px; font-size: 0.95rem; font-weight: 600; line-height: 1.3; pointer-events: none;
+  background: var(--turf-night); border: 1px solid var(--claret); color: var(--rail);
+}
+.last-call svg { flex: none; }
+.last-call b { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.last-call-mine { background: #6d1326; font-size: 1.05rem; }
+.last-call-urgent { animation: last-call 0.5s ease-in-out infinite alternate; }
+@keyframes last-call { to { background: var(--claret); scale: 1.06; } }
+
 .lane-mud { box-shadow: inset 0 0 0 2px #a9713d; }
 .lane-hit {
   position: absolute; z-index: 1; top: 50%; left: 8px; translate: 0 -50%;

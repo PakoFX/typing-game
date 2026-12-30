@@ -200,6 +200,8 @@ export type ServerMessage =
       watching: boolean;
       /** Solo en countdown/running: la ronda en curso y tu estado en ella. */
       race: (RoundView & OfficialTyping) | null;
+      /** Como en `finished`, para quien vuelve a media ronda. */
+      closesAt?: number | null;
       /** Solo en intermission/ended: el último cierre. */
       lastRound: RoundEndView | null;
     }
@@ -208,7 +210,8 @@ export type ServerMessage =
   | { t: "settings"; settings: RoomSettings }
   | ({ t: "countdown"; serverTime: number; epoch: number; settings: RoomSettings } & RoundView)
   | { t: "tick"; ts: number; players: TickPlayer[] }
-  | { t: "finished"; slot: number; rank: number; finishMs: number; wpm: number }
+  /** `closesAt`: ya llegó alguien; a esa hora del servidor se cierra la ronda para los demás. */
+  | { t: "finished"; slot: number; rank: number; finishMs: number; wpm: number; closesAt?: number | null }
   | ({ t: "roundEnd" } & RoundEndView)
   | { t: "power"; kind: PowerKind; from: number; to: number; blocked: boolean }
   | { t: "chat"; slot: number; nickname: string; color: string; text: string; ts: number }
