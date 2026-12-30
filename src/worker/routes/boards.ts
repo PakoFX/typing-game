@@ -84,6 +84,13 @@ export async function profile(request: Request, env: Env, user: SessionUser | nu
   const stats = await env.DB.prepare("SELECT * FROM user_stats WHERE user_id = ?")
     .bind(row.id).first();
 
+  // Solo para uno mismo.
+  const { results: devices } = user?.id === row.id
+    ? await env.DB.prepare(
+        "SELECT device, races, wins, podiums, best_wpm, sum_wpm, sum_accuracy FROM device_stats WHERE user_id = ?",
+      ).bind(row.id).all()
+    : { results: [] };
+
   // Keyset sobre match_id (ULID, ordenable por tiempo): sin OFFSET.
   const before = url.searchParams.get("before");
   const { results: history } = await env.DB.prepare(
@@ -100,7 +107,7 @@ export async function profile(request: Request, env: Env, user: SessionUser | nu
         .bind(season.id, row.id).first()
     : null;
 
-  return json({ user: { id: row.id, username: row.username }, stats, elo, history });
+  return json({ user: { id: row.id, username: row.username }, stats, devices, elo, history });
 }
 
 // ------------------------------------------------------------------ temporadas

@@ -122,3 +122,17 @@ test("reintentar el mismo intento no suma dos veces y devuelve el mismo fantasma
   expect(await one("SELECT MAX(hits) > 0 AS some, SUM(misses) AS misses FROM key_stats WHERE user_id = ?", id))
     .toEqual({ some: 1, misses: 2 });
 });
+
+test("la ficha separa celular y computadora, y solo se la enseña a su dueño", async () => {
+  const { cookie } = await register("DosEquipos");
+  const { body } = await attempt();
+  const phone = { ...body, attemptId: ulid(), device: "phone" };
+  for (const run of [phone, phone, { ...body, attemptId: ulid(), device: "pc" }, { ...body, device: "nevera" }]) {
+    expect((await submit(run, cookie)).status).toBe(200);
+  }
+  interface Row { device: string; races: number; best_wpm: number }
+  const mine = await (await get("/api/profile", cookie)).json<{ stats: Row; devices: Row[] }>();
+  expect(mine.stats.races).toBe(3);
+  expect(mine.devices.map((d) => [d.device, d.races, d.best_wpm]).sort()).toEqual([["pc", 1, 0], ["phone", 1, 0]]);
+  expect(await (await get("/api/profile?user=DosEquipos")).json()).toMatchObject({ devices: [] });
+});

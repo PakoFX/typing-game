@@ -9,8 +9,8 @@ export function Stable({ onBack }: { onBack: () => void }) {
     <div className="stable">
       <div className="card-title"><h2>Establo</h2></div>
       {data && (
-        <section className="panel stable-preview">
-          <HorseIcon size={72} mount={data.mount} hat={data.hat} />
+        <section className="panel stable-preview" data-run>
+          <HorseIcon size={72} mount={data.mount} hat={data.hat} run />
           <p className="muted">Así te ven en la pista. Es solo adorno: no da ventaja.</p>
         </section>
       )}

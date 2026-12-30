@@ -33,7 +33,7 @@
 
 **Reglas de la carrera**
 
-- Quien organiza la sala elige rondas (1, 3 o 5), idioma, categoría, dificultad, límite de tiempo y variante: normal, muerte súbita o por vidas.
+- Quien organiza la sala elige rondas (1, 3 o 5), idioma, categoría, dificultad, límite de tiempo y variante: normal, muerte súbita o por vidas (de 1 a 10).
 - Tres errores en la misma palabra provocan un tropiezo: un segundo sin poder teclear.
 - Cada ronda reparte 25, 18, 15, 12, 10 y 8 puntos según el orden de llegada. Quien no termina no suma.
 - En las salas privadas se pueden activar los poderes: cuatro palabras seguidas sin error dan uno. El lodo frena a un rival y el escudo lo detiene. Ninguno adelanta posiciones, y antes de la primera carrera se explica cómo se usan.
@@ -47,6 +47,7 @@
 - Cualquier cuenta se puede borrar desde su ficha.
 - Perfil con historial, promedio de palabras por minuto, precisión, victorias y podios.
 - Tablas de mejor marca, del día, de victorias y de ranked. Solo entran tiempos medidos por el servidor; los del contrarreloj son privados.
+- La ficha separa las estadísticas de celular y de computadora, y en la partida se ve con qué juega cada quien.
 - Establo con monturas y sombreros que se ganan jugando. Son solo adorno. Vencer a los bots no cuenta como victoria.
 - Rating Elo por temporadas de 30 días, con 10 partidas de colocación. Al cambiar de temporada se conserva la mitad de la distancia a 1200.
 

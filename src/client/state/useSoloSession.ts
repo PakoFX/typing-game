@@ -5,6 +5,7 @@ import { charsOf, type TypingState } from "../../shared/typing-rules";
 import { InputRouter } from "../engine/InputRouter";
 import { TypingEngine } from "../engine/TypingEngine";
 import { encodeBase64, post } from "../lib/api";
+import { thisDevice } from "../lib/device";
 
 interface Result {
   wpm: number;
@@ -64,6 +65,7 @@ export function useSoloSession(phrase?: { id: string; text: string }) {
         setDurationMs(at);
         void save({
           attemptId: secretUlid(),
+          device: thisDevice(),
           phraseId: phrase.id, charsTyped: state.index, charsTotal: charsOf(phrase.text).length,
           errors: state.errors, durationMs: at,
           ghost: encodeBase64(encodeGhost({ charTimes, errors: errorLog, durationMs: at })),

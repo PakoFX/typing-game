@@ -24,12 +24,17 @@ import { GoogleLogoIcon } from "@phosphor-icons/react/dist/csr/GoogleLogo";
 import { EyeIcon } from "@phosphor-icons/react/dist/csr/Eye";
 import { RobotIcon } from "@phosphor-icons/react/dist/csr/Robot";
 import { ShareNetworkIcon } from "@phosphor-icons/react/dist/csr/ShareNetwork";
+import { DesktopIcon } from "@phosphor-icons/react/dist/csr/Desktop";
+import { DeviceMobileIcon } from "@phosphor-icons/react/dist/csr/DeviceMobile";
 import { ShieldIcon } from "@phosphor-icons/react/dist/csr/Shield";
 import { SkullIcon } from "@phosphor-icons/react/dist/csr/Skull";
 import { TrophyIcon } from "@phosphor-icons/react/dist/csr/Trophy";
 import { WarningIcon } from "@phosphor-icons/react/dist/csr/Warning";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import { DEFAULT_MOUNT, findItem } from "../../shared/stable";
+import type { Device } from "../../shared/protocol";
+import { DEVICE_NAMES } from "../lib/device";
+import { figureOf } from "../lib/gaits";
 import { hatStyle, stableImage } from "../lib/hats";
 
 export {
@@ -82,6 +87,7 @@ export function HorseIcon({
   mount = DEFAULT_MOUNT,
   hat,
   tint,
+  run = false,
 }: {
   /** El dorsal decide el tinte, igual que decide los colores de cuadra. */
   slot?: number;
@@ -92,22 +98,58 @@ export function HorseIcon({
   hat?: string;
   /** Color con el que se tiñe la montura entera. Sin él va al natural. */
   tint?: string;
+  /** Lista para correr: se mueve cuando algo que la contiene lleva `data-run`. */
+  run?: boolean;
 }) {
   const id = findItem("mount", mount)?.id ?? DEFAULT_MOUNT;
   // Al natural solo cambia el caballo, por dorsal: las demás ya se distinguen entre sí.
   const filter = id === DEFAULT_MOUNT && !tint ? TINTES[slot % TINTES.length] : undefined;
   const style = hatStyle(id, hat);
-  return (
-    <span className="mount" style={{ fontSize: size }} aria-hidden="true">
+  const drawing = (
+    <>
       <img className="mount-body" src={stableImage(id)} alt="" style={{ filter }} />
       {tint && <i className="mount-tint" style={{ background: tint, maskImage: `url(${stableImage(id)})` }} />}
-      {style && <img className="mount-hat" src={stableImage(hat!)} alt="" style={style} />}
+    </>
+  );
+  const hatImage = style && <img className="mount-hat" src={stableImage(hat!)} alt="" style={style} />;
+  const figure = run ? figureOf(id) : null;
+  return (
+    <span className="mount" style={{ fontSize: size }} aria-hidden="true">
+      {figure ? (
+        <span className="mount-gait" style={figure.gait}>
+          <span className="mount-part mount-still" style={figure.body}>{drawing}</span>
+          {figure.parts.map((part, i) => <span key={i} className="mount-part" style={part}>{drawing}</span>)}
+          {hatImage}
+        </span>
+      ) : <>{drawing}{hatImage}</>}
     </span>
   );
 }
 
+/** Con qué juega: celular o computadora. */
+export function DeviceMark({ device }: { device: Device | null }) {
+  if (!device) return null;
+  const Icon = device === "phone" ? DeviceMobileIcon : DesktopIcon;
+  return (
+    <span className="device-mark" role="img" aria-label={DEVICE_NAMES[device]} title={DEVICE_NAMES[device]}>
+      <Icon size={15} />
+    </span>
+  );
+}
+
+/** Más de cinco corazones no caben en el carril. */
+const MAX_HEARTS = 5;
+
 /** ❤️ / 🖤 — las vidas restantes. */
 export function Lives({ current, max }: { current: number; max: number }) {
+  if (max > MAX_HEARTS) {
+    return (
+      <span className="lives lives-count" role="img" aria-label={`${current} de ${max} vidas`}>
+        <HeartIcon size={14} weight={current > 0 ? "fill" : "regular"} className={current > 0 ? "life-on" : "life-off"} />
+        {current}/{max}
+      </span>
+    );
+  }
   return (
     <span className="lives" aria-label={`${current} de ${max} vidas`}>
       {Array.from({ length: max }, (_, i) => (

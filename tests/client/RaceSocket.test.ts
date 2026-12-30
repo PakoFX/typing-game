@@ -3,6 +3,7 @@ import { RaceSocket, type SocketStatus } from "../../src/client/engine/RaceSocke
 import { PROTOCOL_VERSION, type ServerMessage } from "../../src/shared/protocol";
 
 const original = globalThis.WebSocket;
+const { matchMedia } = globalThis;
 const locationDescriptor = Object.getOwnPropertyDescriptor(globalThis, "location");
 const sockets: FakeSocket[] = [];
 
@@ -27,11 +28,11 @@ class FakeSocket extends EventTarget {
 beforeEach(() => {
   jest.useFakeTimers();
   sockets.length = 0;
-  Object.assign(globalThis, { WebSocket: FakeSocket, location: new URL("https://local.invalid") });
+  Object.assign(globalThis, { WebSocket: FakeSocket, location: new URL("https://local.invalid"), matchMedia: () => ({ matches: true }) });
 });
 
 afterEach(() => {
-  Object.assign(globalThis, { WebSocket: original });
+  Object.assign(globalThis, { WebSocket: original, matchMedia });
   if (locationDescriptor) Object.defineProperty(globalThis, "location", locationDescriptor);
   else Reflect.deleteProperty(globalThis, "location");
   jest.useRealTimers();
@@ -54,6 +55,7 @@ test("reconecta sin crear sala y bloquea la entrada hasta welcome", () => {
   const welcome = { t: "welcome", version: PROTOCOL_VERSION, serverTime: 500, race: { epoch: 2 } };
   ws.dispatchEvent(new Event("open"));
   expect(ws.url).toContain("create=1");
+  expect(ws.url).toContain("device=phone");
   expect(socket.canType(2)).toBe(false);
   ws.message(welcome);
   expect(socket.canType(2)).toBe(true);

@@ -1,5 +1,5 @@
-import { MAX_PLAYERS } from "../../../shared/constants";
-import { DEFAULT_SETTINGS, type RoomSettings } from "../../../shared/protocol";
+import { MAX_LIVES, MAX_PLAYERS } from "../../../shared/constants";
+import { DEFAULT_SETTINGS, type Device, type RoomSettings } from "../../../shared/protocol";
 import { DEFAULT_MOUNT, NO_HAT } from "../../../shared/stable";
 import type { RoomState, Slot } from "./types";
 
@@ -33,7 +33,10 @@ export function emptyRoom(now: number): RoomState {
   };
 }
 
-export const SLOT_DEFAULTS = { mount: DEFAULT_MOUNT, tint: false, hat: NO_HAT, bot: null, plan: [] as number[], mistakes: [] as number[] };
+export const SLOT_DEFAULTS = {
+  mount: DEFAULT_MOUNT, tint: false, hat: NO_HAT, device: null as Device | null,
+  bot: null, plan: [] as number[], mistakes: [] as number[],
+};
 
 export interface Identity {
   userId: string | null;
@@ -111,6 +114,7 @@ export function sanitizeSettings(s: RoomSettings): RoomSettings {
       : "historia",
     difficulty: ["facil", "normal", "dificil"].includes(s.difficulty) ? s.difficulty : "normal",
     mode: ["normal", "sudden_death", "vidas"].includes(s.mode) ? s.mode : "normal",
+    lives: Math.max(0, Math.min(MAX_LIVES, Math.trunc(s.lives) || 0)),
     powers: s.powers === true,
   };
 }

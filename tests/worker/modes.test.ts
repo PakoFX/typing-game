@@ -39,6 +39,28 @@ describe("bots", () => {
     expect(Math.abs(text.length / 5 / (plan.at(-1)! / 60_000) - 25) / 25).toBeLessThan(0.13);
   });
 
+  test("las vidas se eligen, y en 0 las pone la dificultad", async () => {
+    const ana = await join(code, "Ana");
+    for (const [lives, kept] of [[7, 7], [99, 10], [-3, 0], ["x", 0]]) {
+      const from = ana.inbox.length;
+      ana.send({ t: "settings", settings: { mode: "vidas", difficulty: "facil", lives } });
+      expect((await ana.wait("settings", from)).settings.lives).toBe(kept);
+    }
+    ana.send({ t: "settings", settings: { lives: 7 } });
+    ana.send({ t: "start" });
+    expect((await ana.wait("countdown")).lives).toBe(7);
+  });
+
+  test("todos ven con qué juega cada quien, y cambia al volver desde otro equipo", async () => {
+    const ana = await join(code, "Ana", { device: "pc" });
+    await join(code, "Beto", { device: "phone" });
+    await join(code, "Carla", { device: "nevera" });
+    const devices = () => ana.last("players")?.players.map((p) => p.device).join();
+    await until(() => devices() === "pc,phone,", "dispositivos");
+    await join(code, "Beto", { device: "pc" });
+    await until(() => devices() === "pc,pc,", "cambio de equipo");
+  });
+
   test("sus errores bajan la precisión y las vidas que se ven", async () => {
     const ana = await join(code, "Ana");
     ana.send({ t: "settings", settings: { mode: "vidas", difficulty: "normal" } });

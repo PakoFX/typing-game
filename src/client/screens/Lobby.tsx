@@ -1,10 +1,10 @@
 import { BOT_WPM, type BotLevel, type RoomSettings } from "../../shared/protocol";
-import { MAX_PLAYERS } from "../../shared/constants";
+import { LIVES_BY_DIFFICULTY, MAX_LIVES, MAX_PLAYERS } from "../../shared/constants";
 import { useEffect, useRef, useState } from "react";
 import { Chat } from "../components/Chat";
 import { Credits } from "../components/Credits";
 import {
-  CheckCircle, ClipboardText, Crown, Eye, Gear, HorseIcon, Hourglass, PaintBrush, Robot, X,
+  CheckCircle, ClipboardText, Crown, DeviceMark, Eye, Gear, HorseIcon, Hourglass, PaintBrush, Robot, X,
 } from "../components/icons";
 import { SaddleNumber, Silks } from "../components/Silks";
 import { useWardrobe, Wardrobe } from "../components/Wardrobe";
@@ -172,6 +172,17 @@ function RoomRules({ room, isOwner }: { room: RoomModel; isOwner: boolean }) {
           </select>
         </label>
 
+        {room.settings.mode === "vidas" && (
+          <label>
+            Vidas
+            <select value={room.settings.lives} disabled={!isOwner}
+                    onChange={(e) => patch({ lives: Number(e.target.value) })}>
+              <option value={0}>Según dificultad ({LIVES_BY_DIFFICULTY[room.settings.difficulty]})</option>
+              {Array.from({ length: MAX_LIVES }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}
+            </select>
+          </label>
+        )}
+
         <label>
           Límite de tiempo
           <select value={room.settings.timeLimitSeconds} disabled={!isOwner}
@@ -228,6 +239,7 @@ function Participants({ room }: { room: RoomModel }) {
             <HorseIcon slot={p.slot} size={24} mount={p.mount} hat={p.hat} tint={p.tint ? p.color : undefined} />
             <span className="player-name">{p.nickname}</span>
             {p.isOwner && <Crown size={14} weight="fill" className="owner-mark" />}
+            <DeviceMark device={p.device} />
             {p.isBot && <span className="tag">bot</span>}
             {p.isGuest && !p.isBot && <span className="tag">invitado</span>}
             <span className={`status ${p.isReady ? "ok" : "wait"}`}>
@@ -283,8 +295,8 @@ function Participants({ room }: { room: RoomModel }) {
 
       {me && (
         <div className="row skins">
-          <span className="row-label">
-            <HorseIcon slot={me.slot} size={30} mount={me.mount} hat={me.hat} tint={me.tint ? me.color : undefined} /> Tu personaje
+          <span className="row-label" data-run>
+            <HorseIcon slot={me.slot} size={30} mount={me.mount} hat={me.hat} tint={me.tint ? me.color : undefined} run /> Tu personaje
           </span>
           <span className="tint-choice" role="group" aria-label="Color de tu personaje">
             {([[false, "Natural"], [true, "Con mi color"]] as const).map(([on, label]) => (

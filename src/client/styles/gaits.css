@@ -1,0 +1,53 @@
+
+/* --- cómo corre cada montura (lib/gaits.ts) --- */
+.mount-gait, .mount-part { position: absolute; inset: 0; }
+.mount-gait { transform-origin: 50% 90%; }
+.mount-part { isolation: isolate; }
+/* Solo corre mientras avanza. */
+[data-run] .mount-gait { animation: var(--gait) var(--beat) infinite; }
+[data-run] .mount-part:not(.mount-still) { animation: var(--part) var(--beat) ease-in-out infinite; }
+
+@keyframes part-leg { 0%, 100% { transform: rotate(26deg); } 50% { transform: rotate(-26deg); } }
+@keyframes part-step { 0%, 100% { transform: rotate(13deg); } 50% { transform: rotate(-13deg); } 75% { transform: translateY(-5%); } }
+@keyframes part-flap { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(-0.45); } }
+@keyframes part-fold { 0%, 100% { transform: scaleX(1); } 50% { transform: scaleX(0.3); } }
+@keyframes part-sway { 0%, 100% { transform: rotate(9deg); } 50% { transform: rotate(-9deg); } }
+@keyframes part-fin { 0%, 100% { transform: scaleX(1) skewY(9deg); } 50% { transform: scaleX(0.55) skewY(-9deg); } }
+
+@keyframes gait-gallop {
+  0%, 100% { transform: rotate(6deg); }
+  30% { transform: translateY(-11%) rotate(0deg); }
+  60% { transform: translateY(-3%) rotate(-7deg); }
+}
+@keyframes gait-trot { 0%, 50%, 100% { transform: none; } 25% { transform: translateY(-7%) rotate(1.5deg); } 75% { transform: translateY(-7%) rotate(-1.5deg); } }
+@keyframes gait-lumber { 0%, 100% { transform: rotate(-3deg); } 25% { transform: translateY(-4%); } 50% { transform: rotate(3deg); } 75% { transform: translateY(-4%); } }
+@keyframes gait-hop {
+  0%, 100% { transform: scale(1.1, 0.86); }
+  20% { transform: translateY(-12%) rotate(-9deg) scale(0.94, 1.07); }
+  50% { transform: translateY(-27%); }
+  80% { transform: translateY(-10%) rotate(9deg); }
+}
+@keyframes gait-leap {
+  0%, 100% { transform: translateY(12%) rotate(-20deg); }
+  50% { transform: translateY(-20%) rotate(4deg); }
+  85% { transform: translateY(4%) rotate(24deg); }
+}
+@keyframes gait-waddle { 0%, 100% { transform: rotate(-8deg); } 25%, 75% { transform: translateY(-5%); } 50% { transform: rotate(8deg); } }
+@keyframes gait-scurry { 0%, 100% { transform: scaleX(1.05); } 50% { transform: translateY(-5%) scaleX(0.95) rotate(2deg); } }
+@keyframes gait-scuttle { 0%, 100% { transform: translateX(-2%) rotate(-3deg); } 50% { transform: translateX(2%) rotate(3deg); } }
+@keyframes gait-sidle { 0%, 100% { transform: translateX(-5%) rotate(-5deg); } 25%, 75% { transform: translateY(-5%); } 50% { transform: translateX(5%) rotate(5deg); } }
+@keyframes gait-buck { 0%, 100% { transform: rotate(-24deg); } 50% { transform: translateY(-9%) rotate(7deg); } }
+@keyframes gait-fly { 0%, 100% { transform: translateY(5%); } 50% { transform: translateY(-9%) rotate(-3deg); } }
+@keyframes gait-buzz { 0%, 100% { transform: translate(-1%, 2%); } 50% { transform: translate(2%, -4%) rotate(2deg); } }
+@keyframes gait-flutter { 0%, 100% { transform: translateY(8%) rotate(12deg); } 50% { transform: translateY(-12%) rotate(20deg); } }
+@keyframes gait-swim { 0%, 100% { transform: rotate(4deg); } 25% { transform: translateY(4%); } 50% { transform: rotate(-4deg); } 75% { transform: translateY(-4%); } }
+@keyframes gait-glide { 0%, 100% { transform: translateX(-3%) rotate(-3deg); } 50% { transform: translate(3%, -4%) rotate(3deg); } }
+@keyframes gait-pulse { 0%, 100% { transform: scale(1.08, 0.88); } 45% { transform: translateY(-9%) scale(0.88, 1.08); } }
+@keyframes gait-crawl { 0%, 100% { transform: scale(1.1, 0.92); } 50% { transform: scale(0.84, 1.1); } }
+@keyframes gait-slither { 0%, 100% { transform: skewX(-9deg) scaleX(1.05); } 50% { transform: skewX(9deg) scaleX(0.95); } }
+@keyframes gait-swing { 0%, 100% { transform: rotate(-11deg); } 50% { transform: rotate(11deg); } }
+/* Gira sobre su centro, no sobre los pies. */
+@keyframes gait-roll {
+  from { transform: translateY(-40%) rotate(0deg) translateY(40%); }
+  to { transform: translateY(-40%) rotate(360deg) translateY(40%); }
+}

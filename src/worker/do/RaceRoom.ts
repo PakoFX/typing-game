@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { LIVES_BY_DIFFICULTY, MAX_PLAYERS } from "../../shared/constants";
 import { ulid } from "../../shared/ids";
 import { findItem, DEFAULT_MOUNT, NO_HAT } from "../../shared/stable";
-import { parseClientMessage, type ClientMessage, type PowerKind, type RoundEndView } from "../../shared/protocol";
+import { parseClientMessage, parseDevice, type ClientMessage, type PowerKind, type RoundEndView } from "../../shared/protocol";
 import type { FinishStatus } from "../../shared/scoring";
 import { sanitizeChat, sanitizeNickname } from "../../shared/text-normalize";
 import { charsOf, type TypingConfig } from "../../shared/typing-rules";
@@ -123,6 +123,7 @@ export class RaceRoom extends DurableObject<Env> {
     if (!slot) return Response.json({ error: "room_full" }, { status: 409 });
     slot.mount = findItem("mount", request.headers.get("x-mount"))?.id ?? DEFAULT_MOUNT;
     slot.hat = findItem("hat", request.headers.get("x-hat"))?.id ?? NO_HAT;
+    slot.device = parseDevice(url.searchParams.get("device"));
 
     const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
     this.sockets.accept(server, slot);
@@ -451,7 +452,7 @@ export class RaceRoom extends DurableObject<Env> {
     room.phraseId = phrase.id;
     room.recentPhrases = [...(room.recentPhrases ?? []), phrase.id].slice(-RECENT_PHRASES);
     room.text = phrase.text;
-    room.lives = LIVES_BY_DIFFICULTY[room.settings.difficulty] ?? 3;
+    room.lives = room.settings.lives || (LIVES_BY_DIFFICULTY[room.settings.difficulty] ?? 3);
     room.matchId ??= ulid(now);
     room.roundId = ulid(now);
 

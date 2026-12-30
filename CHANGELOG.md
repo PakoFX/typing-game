@@ -2,6 +2,14 @@
 
 La versión vigente aparece al pie de la página y sale de `package.json`. El primer número cambia con una reescritura, el segundo con funciones nuevas y el tercero con correcciones.
 
+## 1.9.0
+
+- En la sala, la pista y los resultados se ve quién juega en celular y quién en computadora.
+- «Mi ficha» separa tus estadísticas en «Todo», «Celular» y «Computadora». Lo jugado antes de esta versión solo aparece en «Todo».
+- Cada animal corre a su manera: mueve patas, alas, cola o aletas mientras avanzas y se para cuando te detienes. También se ve en la sala y en el establo.
+- En «Por vidas» se elige cuántas: de 1 a 10, o según la dificultad.
+- En el celular, «Con mi color» ya no se sale de la pantalla.
+
 ## 1.8.1
 
 - 90 frases nuevas en español: Tecnología, Ciencia y Geografía pasan de 3 a 13 por dificultad.

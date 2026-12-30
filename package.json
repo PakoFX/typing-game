@@ -1,6 +1,6 @@
 {
   "name": "caballos",
-  "version": "1.8.1",
+  "version": "1.9.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -13,7 +13,7 @@
     "migrate:local": "wrangler d1 migrations apply paco_fx_typing --local",
     "migrate:remote": "wrangler d1 migrations apply paco_fx_typing --remote",
     "seed:generate": "bun run scripts/generate-seed.ts",
-    "build:client": "bun build src/client/main.tsx --outfile public/app.js --format esm --target browser --production && cat src/client/styles/base.css src/client/styles/lobby.css src/client/styles/race.css src/client/styles/results.css src/client/styles/mobile.css > public/app.css"
+    "build:client": "bun build src/client/main.tsx --outfile public/app.js --format esm --target browser --production && cat src/client/styles/base.css src/client/styles/lobby.css src/client/styles/race.css src/client/styles/gaits.css src/client/styles/results.css src/client/styles/mobile.css > public/app.css"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.13.2",

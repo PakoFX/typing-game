@@ -27,9 +27,17 @@ export interface RoomSettings {
   category: string;
   difficulty: "facil" | "normal" | "dificil";
   mode: TypingMode;
+  /** Solo en «vidas». 0 = según la dificultad. */
+  lives: number;
   /** Lodo y escudo. Solo en partidas casuales. */
   powers: boolean;
 }
+
+/** Desde dónde se juega. Lo declara el navegador: no da ventaja, así que no hace falta comprobarlo. */
+export type Device = "phone" | "pc";
+
+export const parseDevice = (value: unknown): Device | null =>
+  value === "phone" || value === "pc" ? value : null;
 
 export type PowerKind = "mud" | "shield";
 
@@ -52,6 +60,7 @@ export const DEFAULT_SETTINGS: RoomSettings = {
   category: "historia",
   difficulty: "normal",
   mode: "normal",
+  lives: 0,
   powers: false,
 };
 
@@ -68,6 +77,8 @@ export interface PlayerView {
   totalPoints: number;
   isBot: boolean;
   /** Identificadores de src/shared/stable.ts. */
+  /** Null: un bot, o una página abierta desde antes de que esto existiera. */
+  device: Device | null;
   mount: string;
   /** La montura va teñida con `color`. */
   tint: boolean;

@@ -4,8 +4,9 @@ import {
 import { encodeGhost, MAX_GHOST_BYTES, type GhostRun } from "../../shared/ghost";
 import { ulid } from "../../shared/ids";
 import type { KeyCount } from "../../shared/key-stats";
-import type { RoomSettings, RoundResultView, StandingView } from "../../shared/protocol";
+import type { Device, RoomSettings, RoundResultView, StandingView } from "../../shared/protocol";
 import type { Env } from "../index";
+import { deviceStatsBatch } from "../lib/device-stats";
 import { keyStatsBatch } from "../lib/key-stats";
 
 /**
@@ -21,6 +22,7 @@ export interface PersistPlayer {
   slot: number;
   userId: string | null;
   nickname: string;
+  device?: Device | null;
 }
 
 export interface MatchStart {
@@ -91,6 +93,8 @@ export function roundInsert(db: D1Database, r: RoundStart): D1PreparedStatement 
  */
 export function roundCloseBatch(db: D1Database, r: RoundPersist, now: number): D1PreparedStatement[] {
   const byUser = new Map(r.players.map((p) => [p.slot, p.userId]));
+  const deviceOf = new Map(r.players.map((p) => [p.slot, p.device]));
+  const unscored = { sql: "SELECT 1 FROM match_rounds WHERE id = ? AND scored_at IS NULL", binds: [r.roundId] };
   const day = utcDay(now);
 
   const stmts: D1PreparedStatement[] = [];
@@ -143,6 +147,10 @@ export function roundCloseBatch(db: D1Database, r: RoundPersist, now: number): D
       ),
     );
 
+    stmts.push(...deviceStatsBatch(db, userId, deviceOf.get(res.slot), {
+      races: 1, bestWpm: res.wpm, wpm: res.wpm, accuracy: res.accuracy,
+    }, unscored));
+
     if (res.status === "finished") {
       stmts.push(
         db.prepare(
@@ -160,7 +168,6 @@ export function roundCloseBatch(db: D1Database, r: RoundPersist, now: number): D
 
   if (r.daily) stmts.push(...dailyStatements(db, r, r.daily));
 
-  const unscored = { sql: "SELECT 1 FROM match_rounds WHERE id = ? AND scored_at IS NULL", binds: [r.roundId] };
   for (const { userId, counts } of r.keys ?? []) stmts.push(...keyStatsBatch(db, userId, counts, unscored));
 
   stmts.push(
@@ -326,6 +333,9 @@ export function matchEndBatch(
              podiums    = user_stats.podiums + ?4,
              updated_at = ?5`,
         ).bind(m.matchId, p.userId, won, podium, m.now),
+        ...deviceStatsBatch(db, p.userId, p.device, { wins: won, podiums: podium }, {
+          sql: "SELECT 1 FROM matches WHERE id = ? AND ended_at IS NULL", binds: [m.matchId],
+        }),
       );
     }
   }

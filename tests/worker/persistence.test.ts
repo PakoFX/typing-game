@@ -15,7 +15,7 @@ async function fixture() {
   const roundId = ulid();
   const now = Date.now();
   const players = [
-    { slot: 0, userId: a, nickname: "Ana", avgWpm: 70 },
+    { slot: 0, userId: a, nickname: "Ana", avgWpm: 70, device: "phone" as const },
     { slot: 1, userId: b, nickname: "Beto", avgWpm: 50 },
   ];
   const results = players.map((p, i) => ({
@@ -48,6 +48,10 @@ test("repetir un cierre no duplica nada", async () => {
   expect(await one("SELECT rating, matches_played, placements_left FROM elo_ratings WHERE user_id = ?", f.a))
     .toEqual({ rating: 1232, matches_played: 1, placements_left: 9 });
   expect(await one("SELECT races FROM wpm_board_daily WHERE user_id = ?", f.a)).toEqual({ races: 1 });
+  expect(await one("SELECT device, races, wins, podiums, best_wpm, sum_wpm, sum_accuracy FROM device_stats WHERE user_id = ?", f.a))
+    .toEqual({ device: "phone", races: 1, wins: 1, podiums: 1, best_wpm: 70, sum_wpm: 70, sum_accuracy: 1 });
+  // Sin dispositivo conocido solo suma al total.
+  expect(await one("SELECT * FROM device_stats WHERE user_id = ?", f.b)).toBeNull();
 });
 
 test("si D1 falla, se reintenta en orden y sobrevive a un reinicio", async () => {

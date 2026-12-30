@@ -67,11 +67,12 @@ export interface JoinOptions {
   ranked?: { seasonId: string; roster: string[] };
   daily?: boolean;
   watch?: boolean;
+  device?: string;
 }
 
 /** Entra directo al Durable Object, como si el Worker ya hubiera autenticado. */
 export async function tryJoin(code: string, name: string, opts: JoinOptions = {}) {
-  return roomStub(code).fetch(`${ORIGIN}/ws/room?room=${code}&create=1`, {
+  return roomStub(code).fetch(`${ORIGIN}/ws/room?room=${code}&create=1&device=${opts.device ?? ""}`, {
     headers: {
       upgrade: "websocket",
       "x-auth-user": opts.user ?? "",

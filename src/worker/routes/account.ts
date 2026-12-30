@@ -7,7 +7,7 @@ import { confirmIdentity } from "./auth";
 
 const PERSONAL_TABLES = [
   "sessions", "auth_tokens", "solo_attempts", "ghosts", "key_stats", "daily_results", "wpm_board_daily",
-  "user_stats", "elo_ratings", "elo_history", "season_final_standings",
+  "user_stats", "device_stats", "elo_ratings", "elo_history", "season_final_standings",
 ];
 
 /** GET /api/auth/account — solo lo ve su dueño. */

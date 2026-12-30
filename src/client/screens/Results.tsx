@@ -2,7 +2,7 @@ import { resultRows } from "../lib/resultRows";
 import type { PlayerView, RoundEndView } from "../../shared/protocol";
 import type { FinishStatus } from "../../shared/scoring";
 import { Credits } from "../components/Credits";
-import { HorseIcon, RankBadge, RankDelta } from "../components/icons";
+import { DeviceMark, HorseIcon, RankBadge, RankDelta } from "../components/icons";
 import { RoundActions } from "../components/RoundActions";
 import { SaddleNumber, Silks } from "../components/Silks";
 import type { RoomModel } from "../state/useRoomConnection";
@@ -69,6 +69,7 @@ export function Results({ room, end, onLeave }: {
                     <span className="rider">
                       <Silks slot={slot} color={byColor.get(slot) ?? "#91a396"} size={20} />
                       {nickname}
+                      <DeviceMark device={room.players.find((p) => p.slot === slot)?.device ?? null} />
                     </span>
                   </td>
                   <td data-label="WPM">{finished ? r.wpm : "—"}</td>

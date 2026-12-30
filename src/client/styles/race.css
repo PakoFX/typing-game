@@ -125,6 +125,9 @@
 }
 .nitro-flame { color: var(--sodium); margin-left: -5px; }
 
+.device-mark { display: inline-flex; color: var(--chalk); vertical-align: -3px; }
+.lane-name .device-mark { margin-left: 4px; }
+.lives-count { align-items: center; font-family: var(--mono); font-size: 0.78rem; }
 .lives { display: flex; gap: 2px; flex-basis: 100%; }
 .lane-head { width: 168px; }
 .life-on { color: #ef6a80; }

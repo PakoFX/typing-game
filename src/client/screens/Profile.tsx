@@ -1,4 +1,7 @@
+import { useState } from "react";
 import useSWR from "swr";
+import type { Device } from "../../shared/protocol";
+import { DEVICE_NAMES } from "../lib/device";
 import { AccountSettings } from "../components/AccountSettings";
 import { PracticePanel } from "../components/PracticePanel";
 import type { SoloPhrase } from "../state/useSoloPhrase";
@@ -7,12 +10,15 @@ import { Credits } from "../components/Credits";
 import { RankBadge, Trophy } from "../components/icons";
 import { fetcher } from "../lib/api";
 
+interface Figures {
+  races: number; wins: number; podiums: number;
+  best_wpm: number; sum_wpm: number; sum_accuracy: number;
+}
+
 interface ProfileData {
   user: { id: string; username: string };
-  stats: {
-    races: number; matches: number; wins: number; podiums: number; dnf: number;
-    best_wpm: number; sum_wpm: number; sum_accuracy: number; chars_typed: number;
-  } | null;
+  stats: Figures | null;
+  devices: ({ device: Device } & Figures)[];
   elo: { rating: number; peak_rating: number; matches_played: number; placements_left: number } | null;
   history: {
     id: string; mode: string; started_at: number; final_rank: number;
@@ -55,25 +61,11 @@ export function Profile({ onBack, onPractice }: {
 }
 
 function ProfileDetails({ data, onPractice }: { data: ProfileData; onPractice: (phrase: SoloPhrase) => void }) {
-  const s = data.stats;
-  // La media es sum/races, no un recálculo por escaneo de round_results.
-  const avgWpm = s && s.races > 0 ? Math.round(s.sum_wpm / s.races) : 0;
-  const avgAcc = s && s.races > 0 ? Math.round((s.sum_accuracy / s.races) * 100) : 0;
-
   return (
     <>
       <div className="card-title"><h2>{data.user.username}</h2></div>
 
-      <section className="panel">
-        <div className="stat-grid">
-          <Stat value={Math.round(s?.best_wpm ?? 0)} label="Mejor WPM" hot />
-          <Stat value={avgWpm} label="WPM medio" />
-          <Stat value={`${avgAcc}%`} label="Precisión" />
-          <Stat value={s?.races ?? 0} label="Carreras" />
-          <Stat value={s?.wins ?? 0} label="Victorias" />
-          <Stat value={s?.podiums ?? 0} label="Podios" />
-        </div>
-      </section>
+      <Totals data={data} />
 
       <PracticePanel onPractice={onPractice} />
 
@@ -96,6 +88,38 @@ function ProfileDetails({ data, onPractice }: { data: ProfileData; onPractice: (
 
       <History history={data.history} />
     </>
+  );
+}
+
+const SCOPES = [["all", "Todo"], ["phone", DEVICE_NAMES.phone], ["pc", DEVICE_NAMES.pc]] as const;
+
+/** Las cifras de siempre, o solo las de un dispositivo. */
+function Totals({ data }: { data: ProfileData }) {
+  const [scope, setScope] = useState<(typeof SCOPES)[number][0]>("all");
+  const s = scope === "all" ? data.stats : data.devices.find((d) => d.device === scope);
+  // La media es sum/races, no un recálculo por escaneo de round_results.
+  const avgWpm = s && s.races > 0 ? Math.round(s.sum_wpm / s.races) : 0;
+  const avgAcc = s && s.races > 0 ? Math.round((s.sum_accuracy / s.races) * 100) : 0;
+  return (
+    <section className="panel">
+      <div className="tabs" role="group" aria-label="Estadísticas por dispositivo">
+        {SCOPES.map(([id, label]) => (
+          <button key={id} className={`tab${scope === id ? " on" : ""}`} aria-pressed={scope === id}
+            onClick={() => setScope(id)}>{label}</button>
+        ))}
+      </div>
+      <div className="stat-grid">
+        <Stat value={Math.round(s?.best_wpm ?? 0)} label="Mejor WPM" hot />
+        <Stat value={avgWpm} label="WPM medio" />
+        <Stat value={`${avgAcc}%`} label="Precisión" />
+        <Stat value={s?.races ?? 0} label="Carreras" />
+        <Stat value={s?.wins ?? 0} label="Victorias" />
+        <Stat value={s?.podiums ?? 0} label="Podios" />
+      </div>
+      {scope !== "all" && (
+        <p className="muted">Se cuenta por separado desde el 30 de diciembre de 2026. Lo anterior está en «Todo».</p>
+      )}
+    </section>
   );
 }
 

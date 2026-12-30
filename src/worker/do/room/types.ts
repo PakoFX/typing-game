@@ -1,4 +1,4 @@
-import type { BotLevel, RoomPhase, RoomSettings, RoundEndView, StandingView } from "../../../shared/protocol";
+import type { BotLevel, Device, RoomPhase, RoomSettings, RoundEndView, StandingView } from "../../../shared/protocol";
 import type { FinishStatus, RankedEntry } from "../../../shared/scoring";
 import type { TypingState } from "../../../shared/typing-rules";
 
@@ -50,6 +50,8 @@ export interface Slot {
   run: SlotRun | null;
   /** WPM de cada ronda terminada, para la media de la partida. */
   wpms: number[];
+  /** Con qué está conectado ahora. */
+  device: Device | null;
   mount: string;
   tint: boolean;
   hat: string;

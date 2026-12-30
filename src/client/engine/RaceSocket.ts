@@ -1,6 +1,7 @@
 import {
   CLOSE_FLOOD, CLOSE_REPLACED, PROTOCOL_VERSION, type ClientMessage, type ServerMessage,
 } from "../../shared/protocol";
+import { thisDevice } from "../lib/device";
 
 export type SocketStatus = "connecting" | "reconnecting" | "open" | "closed";
 
@@ -45,6 +46,7 @@ export class RaceSocket {
   private open(create: boolean) {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const params = new URLSearchParams({ room: this.opts.roomCode, name: this.opts.name });
+    params.set("device", thisDevice());
     if (create) params.set("create", "1");
     for (const flag of ["ranked", "daily", "watch"] as const) {
       if (this.opts[flag]) params.set(flag, "1");

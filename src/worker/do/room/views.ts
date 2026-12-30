@@ -23,6 +23,7 @@ export function playerViews(room: RoomState, slots: readonly Slot[]): PlayerView
       connected: s.connected,
       totalPoints: totals.get(s.slot) ?? 0,
       isBot: s.bot !== null,
+      device: s.device,
       mount: s.mount,
       tint: s.tint,
       hat: s.hat,

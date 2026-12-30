@@ -95,7 +95,7 @@
 /* El establo, dentro de la sala. */
 .skins .row-label { gap: 10px; }
 .tint-choice { display: flex; }
-.tint-choice .btn { flex: 1 0 auto; white-space: nowrap; }
+.skins .tint-choice .btn { flex: 1 1 0; width: auto; white-space: nowrap; }
 .tint-choice .btn + .btn { border-left: 0; }
 .tint-choice .on { background: var(--turf-lit); color: var(--sodium); }
 .dresser { margin-top: 14px; }

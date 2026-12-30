@@ -1,9 +1,11 @@
 import { decodeGhost, MAX_GHOST_BYTES } from "../../shared/ghost";
 import { countKeys } from "../../shared/key-stats";
+import { parseDevice } from "../../shared/protocol";
 import { isUlid, secretUlid } from "../../shared/ids";
 import { computeAccuracy, computeWpm } from "../../shared/wpm";
 import type { Env } from "../index";
 import { fail, json } from "../lib/http";
+import { deviceStatsBatch } from "../lib/device-stats";
 import { keyStatsBatch } from "../lib/key-stats";
 import type { SessionUser } from "../lib/session";
 
@@ -83,6 +85,7 @@ interface SoloBody {
   durationMs?: unknown;
   ghost?: unknown; // base64 del códec v1
   attemptId?: unknown;
+  device?: unknown;
 }
 
 /**
@@ -149,6 +152,9 @@ export async function soloResult(request: Request, env: Env, user: SessionUser |
          time_ms      = user_stats.time_ms + ?6,
          updated_at   = ?7`,
     ).bind(user.id, finished ? 0 : 1, wpm, accuracy, charsTyped, durationMs, now, attempt),
+    // Sin récord: el tiempo de un solo lo declara el cliente.
+    ...deviceStatsBatch(env.DB, user.id, parseDevice(body.device), { races: 1, wpm, accuracy },
+      { sql: `SELECT 1 WHERE ${isNew}`, binds: [attempt] }),
   ];
 
   // El fantasma solo se guarda si mejora el récord: ux_ghost_pb lo garantiza.

@@ -3,6 +3,10 @@ export const F1_POINTS: readonly number[] = [25, 18, 15, 12, 10, 8];
 
 export const MAX_PLAYERS = 6;
 
+/** Lo más que se puede elegir en «Por vidas». */
+export const MAX_LIVES = 10;
+
+/** Las de «según dificultad». */
 export const LIVES_BY_DIFFICULTY: Record<string, number> = {
   facil: 1,
   normal: 3,

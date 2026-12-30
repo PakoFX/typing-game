@@ -1,8 +1,11 @@
 import { memo, useEffect, useRef } from "react";
 import type { PlayerView, TickPlayer } from "../../shared/protocol";
 import type { RoomModel } from "../state/useRoomConnection";
-import { Crown, Drop, Fire, Flag, HorseIcon, Lives, Robot, Shield, Skull } from "./icons";
+import { Crown, DeviceMark, Drop, Fire, Flag, HorseIcon, Lives, Robot, Shield, Skull } from "./icons";
 import { SaddleNumber, Silks } from "./Silks";
+
+/** Sin avanzar este tiempo, la montura se para. Da para teclear despacio sin que se trabe. */
+const REST_MS = 900;
 
 interface TrackProps {
   players: PlayerView[];
@@ -17,14 +20,25 @@ interface TrackProps {
 export const Track = memo(function Track({ players, tick, textLength, mySlot, maxLives, power }: TrackProps) {
   const laneRefs = useRef(new Map<number, HTMLDivElement>());
 
+  const strides = useRef(new Map<number, { index: number; rest?: ReturnType<typeof setTimeout> }>());
+
   useEffect(() => {
     for (const [slot, el] of laneRefs.current) {
       const t = tick.get(slot);
       const p = t && textLength > 0 ? Math.min(1, t.index / textLength) : 0;
       // Se descuenta el ancho del sprite para que no se salga por el poste.
       el.style.left = `calc(${(p * 100).toFixed(2)}% - ${(p * 34).toFixed(1)}px)`;
+
+      const index = t?.index ?? 0;
+      const last = strides.current.get(slot);
+      if (last && index > last.index) {
+        clearTimeout(last.rest);
+        el.dataset.run = "";
+        strides.current.set(slot, { index, rest: setTimeout(() => delete el.dataset.run, REST_MS) });
+      } else if (last?.index !== index) strides.current.set(slot, { index, rest: last?.rest });
     }
   }, [tick, textLength]);
+  useEffect(() => () => { for (const { rest } of strides.current.values()) clearTimeout(rest); }, []);
 
   return (
     <div className="track-list">
@@ -41,6 +55,7 @@ export const Track = memo(function Track({ players, tick, textLength, mySlot, ma
               <span className="lane-name">
                 {p.nickname}
                 {p.isOwner && <Crown size={12} weight="fill" className="owner-mark" />}
+                <DeviceMark device={p.device} />
                 {p.isBot && <Robot size={13} className="bot-mark" aria-label="Bot" />}
                 {!p.connected && <span className="lane-offline">fuera</span>}
               </span>
@@ -70,7 +85,7 @@ export const Track = memo(function Track({ players, tick, textLength, mySlot, ma
                 ) : t?.done ? (
                   <Flag size={26} weight="fill" color={p.color} />
                 ) : (
-                  <HorseIcon slot={p.slot} size={26} mount={p.mount} hat={p.hat} tint={p.tint ? p.color : undefined} />
+                  <HorseIcon slot={p.slot} size={26} mount={p.mount} hat={p.hat} tint={p.tint ? p.color : undefined} run />
                 )}
                 {t?.shield && !t.done && <Shield size={13} weight="fill" className="shield-mark" />}
                 {t?.state === "nitro" && <Fire size={14} weight="fill" className="nitro-flame" />}
