@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import { roomCode } from "../../src/shared/ids";
-import { BOT_ACCURACY, STREAK_FOR_POWER, type BotLevel } from "../../src/shared/protocol";
+import { BOT_ACCURACY, POWER_COST, type BotLevel } from "../../src/shared/protocol";
 import { computeAccuracy } from "../../src/shared/wpm";
 import { dailyPhrase, mexicoDay } from "../../src/worker/lib/daily";
 import { planMistakes, planRun } from "../../src/worker/do/room/bots";
@@ -249,7 +249,7 @@ describe("poderes", () => {
     const a = await ana.wait("countdown");
     const b = await beto.wait("countdown");
     await openGate(code);
-    const words = a.text.split(" ").slice(0, STREAK_FOR_POWER).join(" ") + " ";
+    const words = a.text.split(" ").slice(0, POWER_COST.mud).join(" ") + " ";
     ana.type(words, a.epoch);
     await until(() => ana.last("tick")?.players[0]?.index === words.length, "racha");
     return { ana, beto, a, b };
@@ -286,6 +286,64 @@ describe("poderes", () => {
     expect(await inside(code, (r) => r.slots[1]!.run!.shield)).toBe(false);
   });
 
+  test("siete puntos dan lodo para todos: frena 2.5 s, respeta el escudo y deja el marcador en cero", async () => {
+    const ana = await join(code, "Ana");
+    const beto = await join(code, "Beto");
+    const caro = await join(code, "Caro");
+    ana.send({ t: "settings", settings: { powers: true, difficulty: "dificil" } });
+    ana.send({ t: "addBot", level: "facil" });
+    ana.send({ t: "start" });
+    const { text, epoch } = await ana.wait("countdown");
+    await openGate(code, 20_000);
+    const upTo = (n: number) => text.split(" ").slice(0, n).join(" ") + " ";
+    ana.type(upTo(6), epoch);
+    await until(() => ana.last("tick")?.players[0]?.points === 6, "seis puntos");
+    ana.send({ t: "power", kind: "storm" }); // con seis todavía no
+    ana.type(upTo(7).slice(upTo(6).length), epoch);
+    await until(() => ana.last("tick")?.players[0]?.points === 7, "siete puntos");
+    expect(ana.last("power")).toBeUndefined();
+
+    const botPlan = await inside(code, (r) => { r.slots[2]!.run!.shield = true; return r.slots[3]!.plan.at(-1)!; });
+    ana.send({ t: "power", kind: "storm" });
+    const fix = await beto.wait("correction");
+    expect(fix.typing.state).toBe("tripped");
+    const { hits, from } = await caro.wait("power");
+    expect({ from, hits }).toEqual({ from: 0, hits: [{ slot: 1, blocked: false }, { slot: 2, blocked: true }, { slot: 3, blocked: false }] });
+    expect(caro.last("correction")).toBeUndefined();
+    const after = await inside(code, (r) => ({
+      stop: r.slots[1]!.run!.typing.trippedUntil! - (Date.now() - r.room.roundStartAt!), bot: r.slots[3]!.plan.at(-1)!, left: r.slots[0]!.run!.points,
+    }));
+    expect(after.stop).toBeGreaterThan(2_000);
+    expect(after.stop).toBeLessThanOrEqual(2_500);
+    expect(after.bot - botPlan).toBe(2_500);
+    expect(after.left).toBe(0);
+  });
+
+  test("los puntos se juntan hasta siete, cada poder gasta los suyos y un error no los quita", async () => {
+    const ana = await join(code, "Ana");
+    const beto = await join(code, "Beto");
+    ana.send({ t: "settings", settings: { powers: true, difficulty: "dificil" } });
+    ana.send({ t: "start" });
+    const { text, epoch } = await ana.wait("countdown");
+    await openGate(code, 60_000);
+    const words = text.split(" ").map((w) => w + " ");
+    const points = () => ana.last("tick")?.players[0]?.points;
+    ana.type(words.slice(0, 9).join(""), epoch);
+    await until(() => points() === 7, "tope de siete");
+    ana.send({ t: "power", kind: "mud" });
+    await beto.wait("power");
+    await until(() => points() === 3, "quedan tres");
+    ana.send({ t: "power", kind: "shield" }); // no alcanza
+    ana.type(words[9]!, epoch);
+    await until(() => points() === 4, "sigue juntando");
+    ana.send({ t: "power", kind: "shield" });
+    await until(() => points() === 0, "en cero");
+    ana.type("§", epoch); // un error
+    ana.type(words[10]!, epoch);
+    ana.type(words[11]!, epoch);
+    await until(() => points() === 1, "la del error no cuenta, la siguiente sí");
+  });
+
   test("el lodo no se gasta en quien ya no está", async () => {
     const { ana, beto } = await race(true);
     beto.ws.close();
@@ -293,7 +351,7 @@ describe("poderes", () => {
     ana.send({ t: "power", kind: "mud" });
     await new Promise((r) => setTimeout(r, 80));
     expect(ana.last("power")).toBeUndefined();
-    expect(await inside(code, (r) => r.slots[0]!.run!.charge)).toBe(true);
+    expect(await inside(code, (r) => r.slots[0]!.run!.points)).toBe(4);
   });
 
   test.each([[true, 9000], [false, 3500]])("con poderes=%s la primera salida espera %i ms; la segunda, lo normal", async (powers, wait) => {
@@ -431,7 +489,7 @@ describe("correcciones de la revisión", () => {
     ana.send({ t: "start" });
     await ana.wait("countdown");
     await openGate(code);
-    await inside(code, (r) => { r.slots[0]!.run!.charge = true; });
+    await inside(code, (r) => { r.slots[0]!.run!.points = 4; });
     const back = await join(code, "Ana");
     await until(() => back.last("tick")?.players[0]?.charge, "poder al volver");
   });
@@ -458,7 +516,7 @@ describe("correcciones de la revisión", () => {
     await openGate(code, 1_000);
     for (let i = 0; i < 2; i++) {
       const seen = ana.inbox.length;
-      await inside(code, (r) => { r.slots[0]!.run!.charge = true; r.room.roundStartAt! -= 2_000; });
+      await inside(code, (r) => { r.slots[0]!.run!.points = 4; r.room.roundStartAt! -= 2_000; });
       ana.send({ t: "power", kind: "mud" });
       expect(await ana.wait("power", seen)).toMatchObject({ to: 1, blocked: false });
     }

@@ -22,8 +22,8 @@ export interface SlotRun {
    */
   charTimes: number[];
   errorLog: [number, number][];
-  /** Poder ganado con la racha, listo para usarse. No se acumulan. */
-  charge: boolean;
+  /** Puntos para gastar en poderes. Una ronda empezada con la versión anterior no los trae. */
+  points?: number;
   shield: boolean;
 }
 

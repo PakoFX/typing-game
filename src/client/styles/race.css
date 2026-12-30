@@ -44,7 +44,7 @@
 .power-guide { width: 100%; max-width: 720px; text-align: center; }
 .power-guide h2 { margin: 0 0 6px; font-size: 2.2rem; text-transform: uppercase; }
 .power-guide p { margin: 0; line-height: 1.45; }
-.power-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 14px; margin-top: 18px; }
+.power-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 14px; margin-top: 18px; }
 .power-card { display: grid; justify-items: center; align-content: start; gap: 8px; padding: 18px; border: 2px solid; }
 .power-card h3 { margin: 0; font-family: var(--display); font-size: 1.7rem; line-height: 1; text-transform: uppercase; }
 .power-card-mud { background: #2b190c; border-color: #a9713d; }
@@ -220,6 +220,15 @@ kbd {
 
 /* --- poderes --- */
 .powers { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin-bottom: 16px; }
+/* Los siete puntos; la separación marca los cuatro del lodo y el escudo. */
+.points { flex: 1 0 100%; display: flex; align-items: center; gap: 10px; }
+.points span { display: flex; gap: 5px; }
+.points i { width: 26px; height: 9px; background: var(--turf-lit); border: 1px solid var(--turf-line); }
+.points i.on { background: var(--sodium); border-color: var(--sodium); }
+.points i:nth-child(4) { margin-right: 9px; }
+.points b { font-family: var(--mono); }
+.power-cost { font-family: var(--mono); font-size: 0.85em; }
+.power-price { font-family: var(--mono); font-weight: 700; }
 .power-ready { border-color: var(--sodium); color: var(--sodium); }
 .power-note { margin: 0; flex: 1 1 200px; color: var(--chalk); font-size: 0.88rem; }
 

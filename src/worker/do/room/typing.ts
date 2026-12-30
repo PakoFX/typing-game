@@ -1,5 +1,5 @@
 import { MIN_MS_PER_CHAR } from "../../../shared/constants";
-import { decodeKeyEvents, STREAK_FOR_POWER } from "../../../shared/protocol";
+import { decodeKeyEvents, MAX_POINTS } from "../../../shared/protocol";
 import { applyEvent, initialState, type TypingConfig } from "../../../shared/typing-rules";
 import type { SlotRun } from "./types";
 
@@ -17,7 +17,7 @@ export function newRun(config: TypingConfig): SlotRun {
     exitSeq: null,
     charTimes: [],
     errorLog: [],
-    charge: false,
+    points: 0,
     shield: false,
   };
 }
@@ -55,7 +55,8 @@ export function applyFrame(
     // Con el reloj recortado, los dos pueden discrepar sobre si el tropiezo ya
     // había terminado: ante la duda, manda el estado oficial.
     if (at !== event.at && before.trippedUntil !== null) exact = false;
-    if (run.typing.streak > before.streak && run.typing.streak % STREAK_FOR_POWER === 0) run.charge = true;
+    // La racha solo crece al cerrar una palabra sin errores. Fallar no quita los puntos ya ganados.
+    if (run.typing.streak > before.streak) run.points = Math.min(MAX_POINTS, (run.points ?? 0) + 1);
 
     if (run.typing.index > before.index) run.charTimes.push(at);
     else if (run.typing.errors > before.errors && run.errorLog.length < MAX_LOGGED_ERRORS) {

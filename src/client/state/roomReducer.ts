@@ -48,8 +48,8 @@ function adopt(state: RoomState, { epoch, typing }: OfficialTyping): RoomState {
   if (state.watching) return { ...state, official: { epoch, typing } };
   const { index, state: run, lives, streak, done } = typing;
   const tick = new Map(state.tick);
-  const { charge = false, shield = false } = tick.get(state.mySlot) ?? {};
-  tick.set(state.mySlot, { charge, shield, slot: state.mySlot, index, state: run, lives, streak, done });
+  const { charge = false, points = 0, shield = false } = tick.get(state.mySlot) ?? {};
+  tick.set(state.mySlot, { charge, points, shield, slot: state.mySlot, index, state: run, lives, streak, done });
   return { ...state, tick, official: { epoch, typing } };
 }
 

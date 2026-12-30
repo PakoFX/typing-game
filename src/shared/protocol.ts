@@ -40,13 +40,18 @@ export type Device = "phone" | "pc";
 export const parseDevice = (value: unknown): Device | null =>
   value === "phone" || value === "pc" ? value : null;
 
-export type PowerKind = "mud" | "shield";
+/** `storm` es lodo para todos los rivales a la vez. */
+export type PowerKind = "mud" | "shield" | "storm";
+export const POWER_KINDS: readonly PowerKind[] = ["mud", "shield", "storm"];
 
 /** Cuánto dura parado quien recibe el lodo. */
 export const MUD_MS = 1500;
+export const STORM_MS = 2500;
 
-/** Palabras limpias seguidas que dan un poder. */
-export const STREAK_FOR_POWER = 4;
+/** Cada palabra sin error da un punto, y cada poder gasta los suyos. */
+export const POWER_COST: Record<PowerKind, number> = { mud: 4, shield: 4, storm: 7 };
+/** Lo más que se puede juntar: lo que cuesta el poder más caro. */
+export const MAX_POINTS = 7;
 
 /** Velocidad media de cada nivel de bot. */
 export const BOT_WPM = { facil: 25, normal: 45, dificil: 75, leyenda: 110 } as const;
@@ -166,6 +171,8 @@ export interface TickPlayer {
   done: boolean;
   /** Tiene un poder listo para usar. */
   charge: boolean;
+  /** Puntos para poderes. `charge` queda para las páginas abiertas desde antes de que existieran. */
+  points?: number;
   shield: boolean;
 }
 
@@ -194,6 +201,15 @@ export interface RoundEndView {
   totalRounds: number;
   /** Quien ganó la partida porque todos sus rivales se fueron. */
   walkover?: number | null;
+}
+
+export interface PowerView {
+  kind: PowerKind;
+  from: number;
+  /** Con `storm` es -1: a quiénes alcanzó va en `hits`. */
+  to: number;
+  blocked: boolean;
+  hits?: { slot: number; blocked: boolean }[];
 }
 
 export type ServerMessage =
@@ -229,7 +245,7 @@ export type ServerMessage =
   /** `closesAt`: ya llegó alguien; a esa hora del servidor se cierra la ronda para los demás. */
   | { t: "finished"; slot: number; rank: number; finishMs: number; wpm: number; closesAt?: number | null }
   | ({ t: "roundEnd" } & RoundEndView)
-  | { t: "power"; kind: PowerKind; from: number; to: number; blocked: boolean }
+  | ({ t: "power" } & PowerView)
   | { t: "chat"; slot: number; nickname: string; color: string; text: string; ts: number }
   /**
    * El servidor no aplicó algo que mandaste. Adopta `typing`, tira lo pendiente
@@ -314,7 +330,7 @@ export function parseClientMessage(raw: unknown): ClientMessage | null {
     }
 
     case "power":
-      return data.kind === "mud" || data.kind === "shield" ? { t: "power", kind: data.kind } : null;
+      return POWER_KINDS.includes(data.kind as PowerKind) ? { t: "power", kind: data.kind as PowerKind } : null;
 
     case "keys": {
       if (!Number.isSafeInteger(data.n) || !Number.isSafeInteger(data.epoch)) return null;

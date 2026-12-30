@@ -1,4 +1,5 @@
 import {
+  POWER_COST,
   PROTOCOL_VERSION,
   type PlayerView,
   type RoundView,
@@ -87,8 +88,8 @@ export function tickView(slots: readonly Slot[]): ServerMessage {
       .filter((s) => s.run !== null)
       .map((s) => {
         const { index, state, lives, streak } = s.run!.typing;
-        const { status, charge, shield } = s.run!;
-        return { slot: s.slot, index, state, lives, streak, done: status !== null, charge, shield };
+        const { status, points = 0, shield } = s.run!;
+        return { slot: s.slot, index, state, lives, streak, done: status !== null, charge: points >= POWER_COST.mud, points, shield };
       }),
   };
 }

@@ -1,53 +1,69 @@
-import { MUD_MS, type PowerKind } from "../../../shared/protocol";
+import { MUD_MS, POWER_COST, STORM_MS, type PowerKind } from "../../../shared/protocol";
 import { delayBot } from "./bots";
 import type { Slot } from "./types";
 
-export interface PowerResult {
+export interface PowerHit {
   target: Slot;
   blocked: boolean;
 }
 
 /**
- * Gasta el poder. Ninguno hace avanzar a nadie: solo frenan o protegen, así que
- * un récord logrado en una partida con poderes sigue siendo tecleado de verdad.
+ * Gasta el poder y dice a quién alcanzó. Ninguno hace avanzar a nadie: solo
+ * frenan o protegen, así que un récord logrado en una partida con poderes sigue
+ * siendo tecleado de verdad.
  *
  * Null si no se puede usar; en ese caso el poder no se gasta.
  */
 export function usePower(
   slots: readonly Slot[], me: Slot, kind: PowerKind, elapsed: number,
-): PowerResult | null {
+): PowerHit[] | null {
   const run = me.run;
-  if (!run || run.status !== null || !run.charge) return null;
+  if (!run || run.status !== null || (run.points ?? 0) < POWER_COST[kind]) return null;
+  const pay = () => { run.points! -= POWER_COST[kind]; };
 
   if (kind === "shield") {
     if (run.shield) return null;
-    run.charge = false;
+    pay();
     run.shield = true;
-    return { target: me, blocked: false };
+    return [{ target: me, blocked: false }];
+  }
+
+  if (kind === "storm") {
+    const rivals = slots.filter((s) => isRacingRival(s, me));
+    if (rivals.length === 0) return null;
+    pay();
+    return rivals.map((target) => ({ target, blocked: !splash(target, elapsed, STORM_MS) }));
   }
 
   const target = pickTarget(slots, me, elapsed);
   if (!target) return null;
-  run.charge = false;
+  pay();
+  return [{ target, blocked: !splash(target, elapsed, MUD_MS) }];
+}
 
+const isRacingRival = (s: Slot, me: Slot) => s !== me && s.connected && s.run !== null && s.run.status === null;
+
+/** Frena a alguien, o le gasta el escudo. Falso si lo detuvo. */
+function splash(target: Slot, elapsed: number, ms: number): boolean {
   const hit = target.run!;
   if (hit.shield) {
     hit.shield = false;
-    return { target, blocked: true };
+    return false;
   }
-  if (target.bot) delayBot(target, elapsed, MUD_MS);
+  // Si ya estaba parado no se suman: cuenta lo que termine más tarde.
+  const from = Math.max(elapsed, hit.lastAt);
+  const until = Math.max(hit.typing.trippedUntil ?? 0, from + ms);
+  if (target.bot) delayBot(target, elapsed, until - Math.max(from, hit.typing.trippedUntil ?? 0));
   // Es el mismo tropiezo de las reglas: el cliente ya sabe respetarlo.
-  hit.typing = {
-    ...hit.typing, state: "tripped", trippedUntil: Math.max(elapsed, hit.lastAt) + MUD_MS,
-  };
-  return { target, blocked: false };
+  hit.typing = { ...hit.typing, state: "tripped", trippedUntil: until };
+  return true;
 }
 
 /** El rival que va justo delante; si vas primero, el que te pisa los talones. */
 function pickTarget(slots: readonly Slot[], me: Slot, elapsed: number): Slot | null {
   const mine = me.run!.typing.index;
   const rivals = slots.filter((s) =>
-    s !== me && s.connected && s.run !== null && s.run.status === null && (s.run.typing.trippedUntil ?? 0) <= elapsed);
+    isRacingRival(s, me) && (s.run!.typing.trippedUntil ?? 0) <= elapsed);
   const gap = (s: Slot) => s.run!.typing.index - mine;
   const ahead = rivals.filter((s) => gap(s) >= 0).sort((a, b) => gap(a) - gap(b));
   const behind = rivals.filter((s) => gap(s) < 0).sort((a, b) => gap(b) - gap(a));

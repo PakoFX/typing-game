@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef } from "react";
 import type { PlayerView, TickPlayer } from "../../shared/protocol";
 import type { RoomModel } from "../state/useRoomConnection";
+import { mudOn } from "../lib/power";
 import { Crown, DeviceMark, Drop, Fire, Flag, HorseIcon, Lives, Robot, Shield, Skull } from "./icons";
 import { SaddleNumber, Silks } from "./Silks";
 
@@ -47,7 +48,7 @@ export const Track = memo(function Track({ players, tick, textLength, mySlot, ma
         // Fuera de carrera ya no hay racha ni tropiezo que enseñar.
         const state = t?.done ? "normal" : t?.state;
         const eliminated = t?.done && (t?.index ?? 0) < textLength;
-        const mud = power?.kind === "mud" && power.to === p.slot ? power : null;
+        const mud = mudOn(power, p.slot);
         return (
           <div key={p.slot} className={`lane${p.slot === mySlot ? " lane-mine" : ""}${mud && !mud.blocked ? " lane-mud" : ""}`}>
             {/* Dorsal, colores de cuadra y nombre: el orden del programa. */}

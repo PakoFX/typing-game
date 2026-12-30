@@ -396,12 +396,16 @@ export class RaceRoom extends DurableObject<Env> {
     if (this.room.phase !== "running" || !this.room.settings.powers) return;
     const elapsed = this.elapsed();
     this.moveBots(elapsed); // para no gastarlo en un bot que ya llegó
-    const result = usePower(this.slots, slot, kind, elapsed);
-    if (!result) return;
-    const { target, blocked } = result;
+    const hits = usePower(this.slots, slot, kind, elapsed);
+    if (!hits) return;
     // El tropiezo cambió su estado oficial: tiene que enterarse ya.
-    if (kind === "mud" && !blocked && target.bot === null) this.correct(target);
-    this.sockets.broadcast({ t: "power", kind, from: slot.slot, to: target.slot, blocked });
+    for (const { target, blocked } of hits) {
+      if (kind !== "shield" && !blocked && target.bot === null) this.correct(target);
+    }
+    const views = hits.map(({ target, blocked }) => ({ slot: target.slot, blocked }));
+    this.sockets.broadcast(kind === "storm"
+      ? { t: "power", kind, from: slot.slot, to: -1, blocked: false, hits: views }
+      : { t: "power", kind, from: slot.slot, to: views[0]!.slot, blocked: views[0]!.blocked });
     this.sockets.scheduleTick(() => tickView(this.slots));
     this.scheduleSave();
   }
