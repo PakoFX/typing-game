@@ -4,6 +4,9 @@ import {
   type TypingConfig, type TypingState,
 } from "../../shared/typing-rules";
 
+const DEAD_KEYS = new Set(["´", "`", "¨", "^", "~", "ˆ", "˜", "'", '"']);
+const NOT_TYPED = /^(insertFrom(Paste|Drop|Yank)|history)/;
+
 export interface KeyFrame {
   epoch: number;
   n: number;
@@ -28,9 +31,10 @@ export class TypingEngine {
   private lastEventAt = 0;
   private flushTimer: ReturnType<typeof setInterval> | null = null;
   private composing = false;
-  private discardComposition = false;
-  private echo: string | null = null;
-  private echoTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Lo que ya se contó del campo. El campo no se vacía durante la carrera. */
+  private seen: readonly string[] = [];
+  private wordRemoved = false;
+  private composedFrom = 0;
   private readonly chars: readonly string[];
 
   constructor(private opts: TypingEngineOptions) {
@@ -42,9 +46,8 @@ export class TypingEngine {
   attach(input: HTMLInputElement) {
     this.detach();
     this.input = input;
-    input.addEventListener("beforeinput", this.beforeInput);
+    this.adopt();
     input.addEventListener("input", this.onInput);
-    input.addEventListener("keydown", this.clearEcho);
     input.addEventListener("compositionstart", this.startComposition);
     input.addEventListener("compositionend", this.endComposition);
     if (this.opts.onFrame) this.flushTimer = setInterval(() => this.flush(), 80);
@@ -52,16 +55,12 @@ export class TypingEngine {
 
   detach() {
     if (!this.input) return;
-    this.input.removeEventListener("beforeinput", this.beforeInput);
     this.input.removeEventListener("input", this.onInput);
-    this.input.removeEventListener("keydown", this.clearEcho);
     this.input.removeEventListener("compositionstart", this.startComposition);
     this.input.removeEventListener("compositionend", this.endComposition);
     if (this.flushTimer !== null) clearInterval(this.flushTimer);
     this.flushTimer = null;
-    this.clearEcho();
     this.composing = false;
-    this.discardComposition = false;
     this.pending = [];
     this.input.value = "";
     this.input = null;
@@ -72,7 +71,7 @@ export class TypingEngine {
   }
 
   correct({ epoch, typing }: OfficialTyping) {
-    if (this.composing) this.discardComposition = true;
+    this.adopt();
     this.state = typing;
     this.epoch = epoch;
     this.sequence = 0;
@@ -82,55 +81,66 @@ export class TypingEngine {
     this.opts.onState(typing, this.opts.now(), true);
   }
 
-  private beforeInput = (event: Event) => {
-    const e = event as InputEvent;
-    if (this.composing || e.isComposing) return;
-    if (e.inputType === "deleteContentBackward") {
-      e.preventDefault();
-      if (this.opts.canType(this.epoch) && !this.state.done) this.push(KEY_BACKSPACE);
-    }
-  };
+  private read() {
+    return Array.from(this.input?.value.normalize("NFC") ?? "");
+  }
 
-  private clearEcho = () => {
-    if (this.echoTimer !== null) clearTimeout(this.echoTimer);
-    this.echoTimer = null;
-    this.echo = null;
-  };
+  private adopt() {
+    this.seen = this.read();
+    this.wordRemoved = false;
+  }
 
   private startComposition = () => {
-    this.clearEcho();
     this.composing = true;
-    this.discardComposition = !this.opts.canType(this.epoch) || this.state.done;
+    this.composedFrom = this.seen.length;
   };
 
-  private endComposition = (event: Event) => {
+  private endComposition = () => {
     this.composing = false;
-    const text = (event as CompositionEvent).data.normalize("NFC");
-    if (this.input) this.input.value = "";
-    if (!text) {
-      this.discardComposition = false;
-      return;
+    this.onInput();
+  };
+
+  /**
+   * Cuenta la diferencia entre lo visto y lo que hay en el campo. No se usa
+   * `event.data` ni se vacía el campo: los teclados de Android guardan su propia
+   * copia de la palabra y, si la página la cambia, pierden letras.
+   */
+  private onInput = (event?: Event) => {
+    if (!this.input) return;
+    // Pegar, soltar, deshacer y rehacer no son teclear.
+    if (NOT_TYPED.test((event as InputEvent | undefined)?.inputType ?? "")) return this.adopt();
+    const prev = this.seen;
+    const next = this.read();
+    let start = 0;
+    while (start < prev.length && prev[start] === next[start]) start++;
+    let end = 0;
+    while (end < prev.length - start && end < next.length - start
+      && prev[prev.length - 1 - end] === next[next.length - 1 - end]) end++;
+    const removed = prev.length - start - end;
+    const added = next.slice(start, next.length - end);
+    if (!removed && !added.length) return;
+    // Tecla muerta a medias: se espera a la letra con su acento.
+    if (this.composing && prev.length === this.composedFrom && !removed
+      && added.length === 1 && DEAD_KEYS.has(added[0]!)) return;
+
+    this.seen = next;
+    // Hay teclados que corrigen en dos pasos: borran la palabra y la reescriben.
+    const rewritten = removed > 0 || (this.wordRemoved && added.length > 1);
+    this.wordRemoved = removed > 0 && !added.length;
+    if (added.length) this.commit(rewritten ? this.newInRewrite(next.slice(start)) : added);
+    else if (this.opts.canType(this.epoch) && !this.state.done) this.push(KEY_BACKSPACE);
+  };
+
+  /** De una palabra reescrita solo cuenta el final que faltaba por teclear. */
+  private newInRewrite(added: string[]) {
+    for (let size = added.length; size > 0; size--) {
+      const tail = added.slice(-size);
+      if (tail.every((ch, i) => ch === this.chars[this.state.index + i])) return tail;
     }
-    // Algunos IME emiten un input final idéntico después de compositionend.
-    this.echo = text;
-    this.echoTimer = setTimeout(this.clearEcho, 0);
-    if (!this.discardComposition) this.commitText(text);
-    this.discardComposition = false;
-  };
+    return [];
+  }
 
-  private onInput = (event: Event) => {
-    const e = event as InputEvent;
-    if (!this.input || this.composing || e.isComposing) return;
-    const text = (e.data ?? this.input.value).normalize("NFC");
-    this.input.value = "";
-    const duplicate = text === this.echo;
-    this.clearEcho();
-    if (duplicate || (e.inputType && !["insertText", "insertCompositionText",
-      "insertFromComposition", "insertReplacementText"].includes(e.inputType))) return;
-    this.commitText(text);
-  };
-
-  private commitText(text: string) {
+  private commit(text: readonly string[]) {
     for (const ch of text) {
       if (!this.input || this.state.done || !this.opts.canType(this.epoch)) break;
       this.push(ch === this.chars[this.state.index] ? ch.codePointAt(0)! : KEY_WRONG);

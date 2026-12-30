@@ -2,6 +2,10 @@
 
 La versión vigente aparece al pie de la página y sale de `package.json`. El primer número cambia con una reescritura, el segundo con funciones nuevas y el tercero con correcciones.
 
+## 1.5.1
+
+- Corrección para celulares: ya no se pierde la primera letra de cada palabra con los teclados que escriben con sugerencias, como el de Samsung.
+
 ## 1.5.0
 
 - «Mi ficha» permite cambiar o crear la contraseña y desconectar Google.
