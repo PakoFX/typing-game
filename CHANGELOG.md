@@ -2,6 +2,10 @@
 
 La versión vigente aparece al pie de la página y sale de `package.json`. El primer número cambia con una reescritura, el segundo con funciones nuevas y el tercero con correcciones.
 
+## 1.8.1
+
+- 90 frases nuevas en español: Tecnología, Ciencia y Geografía pasan de 3 a 13 por dificultad.
+
 ## 1.8.0
 
 - Tu personaje puede ir «Natural» o «Con mi color», en la sala, la pista y la llegada. El juego recuerda tu elección.

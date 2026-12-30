@@ -164,10 +164,13 @@ describe("frases sin repetir", () => {
   const settings = { lang: "es", category: "tecnologia", difficulty: "normal" } as const;
 
   test("salen todas antes de repetir, y luego vuelve la más antigua", async () => {
+    const { n } = (await one<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM phrases WHERE lang = 'es' AND category = 'tecnologia' AND difficulty = 'normal' AND active = 1",
+    ))!;
     const recent: string[] = [];
-    for (let i = 0; i < 6; i++) recent.push((await pickPhrase(env.DB, settings, recent))!.id);
-    expect(new Set(recent.slice(0, 3)).size).toBe(3);
-    expect(recent.slice(3)).toEqual(recent.slice(0, 3));
+    for (let i = 0; i < n * 2; i++) recent.push((await pickPhrase(env.DB, settings, recent))!.id);
+    expect(new Set(recent.slice(0, n)).size).toBe(n);
+    expect(recent.slice(n)).toEqual(recent.slice(0, n));
   });
 
   test("la sala las recuerda entre rondas y en la revancha", async () => {
