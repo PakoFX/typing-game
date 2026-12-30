@@ -1,12 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import type { View } from "../App";
 import type { RoomEntry } from "../engine/RaceSocket";
+import { AccessSelect, PasswordInput } from "../components/AccessPicker";
 import { Account } from "../components/Account";
+import { Friends } from "../components/Friends";
+import { RoomList } from "../components/RoomList";
 import { Retry } from "../components/Retry";
 import { Credits } from "../components/Credits";
-import { Flag, HorseIcon, Trophy, Warning } from "../components/icons";
-import { fetcher, post } from "../lib/api";
+import { Flag, HorseIcon, Lock, Trophy, Warning } from "../components/icons";
+import { ACCESS_HELP, lastAccess, rememberAccess } from "../lib/access";
+import { ApiError, fetcher, post } from "../lib/api";
 import type { Me } from "../lib/me";
 import { clearEntryParams, readEntryParams, rememberReferrer } from "../lib/links";
 
@@ -16,12 +20,15 @@ export function Home({ onEnter, onNavigate }: {
 }) {
   const { data: me, mutate, error } = useSWR<Me>("/api/auth/me", fetcher<Me>);
 
+  const [nickname, setNickname] = useState("");
+  const entrance = useEntrance(nickname.trim() || me?.user?.username || "", onEnter);
+
   // Enlaces que llevan directo a otra pantalla.
   useEffect(() => {
     const { watchCode, daily } = readEntryParams();
     if (!watchCode && !daily) return;
     clearEntryParams();
-    if (watchCode) onEnter({ roomCode: watchCode, name: "", create: false, watch: true });
+    if (watchCode) void entrance.enter(watchCode, true);
     else onNavigate("daily");
   }, []);
 
@@ -34,7 +41,9 @@ export function Home({ onEnter, onNavigate }: {
       </header>
 
       {error && <Retry error={error} retry={() => void mutate()} />}
-      <RoomEntryForm me={me} onEnter={onEnter} />
+      <RoomEntryForm me={me} nickname={nickname} setNickname={setNickname} entrance={entrance} onEnter={onEnter} />
+      <RoomList onEnter={(code, watch) => void entrance.enter(code, watch)} />
+      {me?.user && <Friends onEnter={(code, watch) => void entrance.enter(code, watch)} />}
 
       <section className="panel">
         <div className="card-title"><h2>Otras pruebas</h2></div>
@@ -62,13 +71,18 @@ export function Home({ onEnter, onNavigate }: {
   );
 }
 
-function RoomEntryForm({ me, onEnter }: {
+function RoomEntryForm({ me, nickname, setNickname, entrance, onEnter }: {
   me?: Me;
+  nickname: string;
+  setNickname: (name: string) => void;
+  entrance: Entrance;
   onEnter: (entry: RoomEntry) => void;
 }) {
-  const [nickname, setNickname] = useState("");
   const [joinCode, setJoinCode] = useState("");
-  const [roomError, setRoomError] = useState<string | null>(null);
+  const [chosen, setAccess] = useState(lastAccess);
+  const [password, setPassword] = useState("");
+  // «Solo amigos» recordado, pero sin sesión: con código, que es lo más parecido.
+  const access = chosen === "friends" && me && !me.user ? "code" : chosen;
   // Un enlace de invitación rellena el código; uno de referido se guarda para
   // atribuir el alta aunque la persona tarde en registrarse.
   useEffect(() => {
@@ -77,33 +91,27 @@ function RoomEntryForm({ me, onEnter }: {
     if (referrer) rememberReferrer(referrer);
   }, []);
 
-  const displayName = nickname.trim() || me?.user?.username || "";
-
   async function createRoom() {
-    setRoomError(null);
-    if (!displayName) return setRoomError("Ponte un nombre antes de salir a la pista.");
+    const name = entrance.nameOrWarn();
+    if (!name) return;
+    if (access === "password" && !password.trim()) return entrance.warn("Escribe la contraseña de la sala.");
+    rememberAccess(access);
     try {
       const { roomCode } = await post<{ roomCode: string }>("/api/rooms", {});
-      onEnter({ roomCode, name: displayName, create: true });
+      onEnter({ roomCode, name, create: true, access, password: access === "password" ? password.trim() : undefined });
     } catch (err) {
-      setRoomError((err as Error).message);
+      entrance.warn((err as Error).message);
     }
   }
 
-  function joinRoom(watch = false) {
-    setRoomError(null);
-    if (!displayName && !watch) return setRoomError("Ponte un nombre antes de salir a la pista.");
-    const roomCode = joinCode.trim().toUpperCase();
-    if (!/^[A-Z0-9]{6}$/.test(roomCode)) return setRoomError("El código de sala son 6 caracteres.");
-    onEnter({ roomCode, name: displayName, create: false, watch });
-  }
-
   return (
-    <section className="panel">
+    <section className="panel" id="entrada">
       <div className="card-title">
         <h2>Tu montura</h2>
         <span className="of">{me?.user ? me.user.username : "invitado"}</span>
       </div>
+
+      {entrance.asking && <PasswordPrompt key={entrance.asking.code} entrance={entrance} />}
 
       <label className="field">
         <span>Nombre en el programa</span>
@@ -112,6 +120,14 @@ function RoomEntryForm({ me, onEnter }: {
                onChange={(e) => setNickname(e.target.value)} />
       </label>
 
+      <div className="field">
+        <span>Quién puede entrar a tu sala</span>
+        <div className="row access-row">
+          <AccessSelect value={access} hasAccount={!!me?.user} onChange={setAccess} />
+          {access === "password" && <PasswordInput value={password} onChange={setPassword} />}
+        </div>
+        <p className="hint">{ACCESS_HELP[access]}</p>
+      </div>
       <button className="btn btn-primary btn-lg" onClick={createRoom}>Abrir una sala</button>
 
       <div className="divider"><span>o entra con un código</span></div>
@@ -120,19 +136,78 @@ function RoomEntryForm({ me, onEnter }: {
         <input aria-label="Código de sala" className="input code-input" placeholder="ABC123" maxLength={6}
                value={joinCode}
                onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-               onKeyDown={(e) => e.key === "Enter" && joinRoom()} />
-        <button className="btn" onClick={() => joinRoom()}>Entrar</button>
-        <button className="btn btn-ghost" onClick={() => joinRoom(true)}>Mirar</button>
+               onKeyDown={(e) => e.key === "Enter" && void entrance.enter(joinCode, false)} />
+        <button className="btn" onClick={() => void entrance.enter(joinCode, false)}>Entrar</button>
+        <button className="btn btn-ghost" onClick={() => void entrance.enter(joinCode, true)}>Mirar</button>
       </div>
 
-      {roomError && <p className="error"><Warning size={15} weight="fill" /> {roomError}</p>}
+      {entrance.error && <p className="error" role="alert"><Warning size={15} weight="fill" /> {entrance.error}</p>}
 
       {!me?.user && (
         <p className="hint">
-          Puedes correr como invitado sin registrarte. Para guardar récords,
+          Puedes correr como invitado sin registrarte. Para guardar récords, tener amigos,
           salir en las clasificaciones y jugar rankeds hace falta cuenta.
         </p>
       )}
     </section>
   );
+}
+
+function PasswordPrompt({ entrance }: { entrance: Entrance }) {
+  const [password, setPassword] = useState("");
+  const { code, watch } = entrance.asking!;
+  return (
+    <form className="password-prompt" onSubmit={(e) => {
+      e.preventDefault();
+      if (password.trim()) void entrance.enter(code, watch, password.trim());
+    }}>
+      <p><Lock size={15} weight="fill" /> La sala <b>{code}</b> pide contraseña.</p>
+      <div className="row">
+        <PasswordInput value={password} onChange={setPassword} autoFocus />
+        <button className="btn btn-primary" disabled={!password.trim()}>Entrar</button>
+        <button type="button" className="btn btn-ghost" onClick={entrance.cancel}>Cancelar</button>
+      </div>
+    </form>
+  );
+}
+
+type Entrance = ReturnType<typeof useEntrance>;
+
+/** Entrar o mirar, venga de la lista, de un amigo, del código o de un enlace. */
+function useEntrance(displayName: string, onEnter: (entry: RoomEntry) => void) {
+  const [error, setError] = useState<string | null>(null);
+  const [asking, setAsking] = useState<{ code: string; watch: boolean } | null>(null);
+  const busy = useRef(false);
+
+  function warn(message: string) {
+    setError(message);
+    document.getElementById("entrada")?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }
+  function nameOrWarn() {
+    setError(null);
+    if (!displayName) warn("Ponte un nombre antes de salir a la pista.");
+    return displayName;
+  }
+  async function enter(rawCode: string, watch: boolean, password?: string) {
+    if (busy.current) return;
+    setError(null);
+    if (!watch && !nameOrWarn()) return;
+    const code = rawCode.trim().toUpperCase();
+    if (!/^[A-Z0-9]{6}$/.test(code)) return warn("El código de sala son 6 caracteres.");
+    busy.current = true;
+    try {
+      await post("/api/rooms/enter", { room: code, watch, password });
+      onEnter({ roomCode: code, name: displayName, create: false, watch });
+    } catch (err) {
+      if (err instanceof ApiError && err.reason === "password_required") setAsking({ code, watch });
+      else {
+        // Con la contraseña mal se vuelve a intentar ahí mismo; lo demás ya no se arregla con ella.
+        if (!(err instanceof ApiError) || err.reason) setAsking((now) => (err as ApiError).reason === "wrong_password" ? now : null);
+        warn((err as Error).message);
+      }
+    } finally {
+      busy.current = false;
+    }
+  }
+  return { error, asking, warn, nameOrWarn, enter, cancel: () => { setAsking(null); setError(null); } };
 }

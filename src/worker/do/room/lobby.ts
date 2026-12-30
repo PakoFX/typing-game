@@ -30,6 +30,10 @@ export function emptyRoom(now: number): RoomState {
     history: [],
     standings: [],
     lastRound: null,
+    access: "code",
+    password: null,
+    unlocked: [],
+    kicked: [],
   };
 }
 
@@ -42,6 +46,9 @@ export interface Identity {
   userId: string | null;
   guestId: string | null;
 }
+
+/** Cómo se recuerda a alguien que todavía no tiene lugar en la sala. */
+export const keyOf = (who: Identity) => (who.userId !== null ? `u:${who.userId}` : `g:${who.guestId}`);
 
 const isSame = (s: Slot, who: Identity) =>
   who.userId !== null ? s.userId === who.userId : who.guestId !== null && s.guestId === who.guestId;

@@ -9,6 +9,8 @@ import { challenge, personalBest, phraseRecords, soloResult } from "./routes/sol
 import { dailyBoard } from "./routes/daily";
 import { getStable, saveStable } from "./routes/stable";
 import { rankedLeave, rankedQueue, rankedStatus } from "./routes/ranked";
+import { addFriend, listFriends, removeFriend } from "./routes/friends";
+import { enterRoom, listRooms } from "./routes/rooms";
 import { handleRoomSocket } from "./routes/room-socket";
 import { gc, rolloverSeasons } from "./jobs/seasons";
 import type { Matchmaker } from "./do/Matchmaker";
@@ -63,6 +65,20 @@ export default {
           const code = newRoomCode();
           track(env, "room_create");
           return json({ roomCode: code });
+        }
+
+        case "GET /api/rooms":
+          return await listRooms(env, await getSessionUser(env, request, ctx));
+        case "POST /api/rooms/enter":
+          return await enterRoom(request, env, await getSessionUser(env, request, ctx));
+
+        case "GET /api/friends":
+        case "POST /api/friends/add":
+        case "POST /api/friends/remove": {
+          const user = await getSessionUser(env, request, ctx);
+          if (!user) return fail(401, "Para tener amigos necesitas una cuenta.");
+          if (route === "GET /api/friends") return await listFriends(env, user);
+          return route === "POST /api/friends/add" ? await addFriend(request, env, user) : await removeFriend(request, env, user);
         }
 
         case "GET /api/phrases/random":

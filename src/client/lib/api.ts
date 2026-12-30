@@ -1,7 +1,12 @@
+/** `reason` es la clave que el programa entiende; `message`, lo que lee la persona. */
+export class ApiError extends Error {
+  constructor(message: string, readonly reason?: string) { super(message); }
+}
+
 async function readResponse<T>(res: Response): Promise<T> {
   if (!res.ok) {
-    const data = await res.json().catch(() => null) as { error?: string } | null;
-    throw new Error(data?.error ?? `Error ${res.status}`);
+    const data = await res.json().catch(() => null) as { error?: string; reason?: string } | null;
+    throw new ApiError(data?.error ?? `Error ${res.status}`, data?.reason);
   }
   try {
     return await res.json() as T;

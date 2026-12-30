@@ -1,5 +1,5 @@
 import {
-  CLOSE_FLOOD, CLOSE_REPLACED, PROTOCOL_VERSION, type ClientMessage, type ServerMessage,
+  CLOSE_FLOOD, CLOSE_KICKED, CLOSE_REPLACED, PROTOCOL_VERSION, type ClientMessage, type RoomAccess, type ServerMessage,
 } from "../../shared/protocol";
 import { thisDevice } from "../lib/device";
 
@@ -13,6 +13,9 @@ export interface RoomEntry {
   daily?: boolean;
   /** Solo mirar, sin ocupar lugar. */
   watch?: boolean;
+  /** Al abrirla: quién podrá entrar. */
+  access?: RoomAccess;
+  password?: string;
 }
 
 interface RaceSocketOptions extends RoomEntry {
@@ -32,6 +35,7 @@ export class RaceSocket {
   private clockOffset = 0;
   private bestRtt = Infinity;
   private welcomed = false;
+  private accessSent = false;
   private epoch?: number;
 
   constructor(private opts: RaceSocketOptions) {}
@@ -90,6 +94,10 @@ export class RaceSocket {
           this.opts.onStatus("closed", "Versión incompatible. Recarga la página.");
           return;
         }
+        // Una sala nueva nace «solo con código»: nadie entra antes de que se aplique esto.
+        const { create, access, password } = this.opts;
+        if (create && access && !this.accessSent) this.send({ t: "access", access, password });
+        this.accessSent = true;
         this.welcomed = true;
         this.attempt = 0;
         this.epoch = msg.race?.epoch;
@@ -113,7 +121,7 @@ export class RaceSocket {
       if (this.ws !== ws) return;
       this.release();
       const delay = RETRIES[this.attempt];
-      if (e.code === CLOSE_REPLACED || e.code === CLOSE_FLOOD || e.code === 1000 || delay === undefined) {
+      if (e.code === CLOSE_REPLACED || e.code === CLOSE_FLOOD || e.code === CLOSE_KICKED || e.code === 1000 || delay === undefined) {
         const reason = e.code === CLOSE_REPLACED ? "Otra pestaña tomó tu lugar."
           : e.code === CLOSE_FLOOD ? "Demasiados mensajes." : e.reason || "Conexión cerrada.";
         this.opts.onStatus("closed", reason);

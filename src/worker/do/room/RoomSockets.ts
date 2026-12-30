@@ -102,6 +102,10 @@ export class RoomSockets {
     for (const ws of this.ctx.getWebSockets()) this.sendRaw(ws, payload);
   }
 
+  closeSlot(slot: Slot, code: number, reason: string) {
+    for (const ws of this.ctx.getWebSockets(`slot:${slot.slot}`)) this.close(ws, code, reason);
+  }
+
   closeAll(code: number, reason: string) {
     for (const ws of this.ctx.getWebSockets()) this.close(ws, code, reason);
   }

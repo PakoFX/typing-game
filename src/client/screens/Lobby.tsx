@@ -1,6 +1,8 @@
 import { BOT_WPM, type BotLevel, type RoomSettings } from "../../shared/protocol";
 import { LIVES_BY_DIFFICULTY, MAX_LIVES, MAX_PLAYERS } from "../../shared/constants";
 import { useEffect, useRef, useState } from "react";
+import { RoomAccessPanel } from "../components/AccessPicker";
+import { AddFriendButton } from "../components/Friends";
 import { Chat } from "../components/Chat";
 import { Credits } from "../components/Credits";
 import {
@@ -8,19 +10,13 @@ import {
 } from "../components/icons";
 import { SaddleNumber, Silks } from "../components/Silks";
 import { useWardrobe, Wardrobe } from "../components/Wardrobe";
+import { CATEGORY_NAMES } from "../lib/format";
 import { copyToClipboard, inviteUrl, watchUrl } from "../lib/links";
 import { prefersTint, rememberTint } from "../lib/tint";
 import type { RoomModel } from "../state/useRoomConnection";
 
 const COLOR_NAMES = ["Rojo", "Azul", "Verde", "Amarillo", "Violeta", "Naranja"];
 const COLORS = ["#e63946", "#457b9d", "#2a9d8f", "#e9c46a", "#9d4edd", "#f4a261"];
-
-const CATEGORIES = [
-  ["historia", "Historia y Cultura"],
-  ["ciencia", "Ciencia y Naturaleza"],
-  ["tecnologia", "Tecnología y Computación"],
-  ["geografia", "Geografía y Universo"],
-] as const;
 
 export function Lobby({ room, onLeave }: { room: RoomModel; onLeave: () => void }) {
   const chatRef = useRef<HTMLInputElement>(null);
@@ -53,6 +49,7 @@ export function Lobby({ room, onLeave }: { room: RoomModel; onLeave: () => void 
 
       <Participants room={room} />
 
+      {!room.ranked && <RoomAccessPanel room={room} isOwner={isOwner} hasAccount={!!me && !me.isGuest} />}
       {!room.ranked && <RoomRules room={room} isOwner={isOwner} />}
 
       <Chat
@@ -148,7 +145,7 @@ function RoomRules({ room, isOwner }: { room: RoomModel; isOwner: boolean }) {
           Categoría
           <select value={room.settings.category} disabled={!isOwner}
                   onChange={(e) => patch({ category: e.target.value })}>
-            {CATEGORIES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+            {Object.entries(CATEGORY_NAMES).map(([v, label]) => <option key={v} value={v}>{label}</option>)}
           </select>
         </label>
 
@@ -246,9 +243,15 @@ function Participants({ room }: { room: RoomModel }) {
               {p.isReady ? <CheckCircle size={15} weight="fill" /> : <Hourglass size={15} />}
               {p.isReady ? "Listo" : "Esperando"}
             </span>
-            {p.isBot && me?.isOwner && (
-              <button className="btn btn-sm btn-ghost" aria-label={`Quitar a ${p.nickname}`}
-                onClick={() => room.send({ t: "removeBot", slot: p.slot })}><X size={14} /></button>
+            {!p.isGuest && !p.isBot && p !== me && me && !me.isGuest && (
+              <AddFriendButton room={room.roomCode} ranked={room.ranked} slot={p.slot} nickname={p.nickname} />
+            )}
+            {me?.isOwner && p !== me && !room.ranked && (
+              <button className="btn btn-sm btn-ghost" aria-label={`Sacar a ${p.nickname}`} title="Sacar de la sala"
+                onClick={() => {
+                  if (p.isBot) room.send({ t: "removeBot", slot: p.slot });
+                  else if (confirm(`¿Sacar a ${p.nickname}? No podrá volver a entrar.`)) room.send({ t: "kick", slot: p.slot });
+                }}><X size={14} /></button>
             )}
           </li>
         ))}

@@ -17,6 +17,7 @@ export const MAX_PLAYERS_PER_ROOM = MAX_PLAYERS;
 /** Códigos de cierre propios. El cliente NO reintenta la conexión ante ninguno. */
 export const CLOSE_REPLACED = 4001;
 export const CLOSE_FLOOD = 4008;
+export const CLOSE_KICKED = 4010;
 
 // ---------------------------------------------------------------- ajustes
 
@@ -64,6 +65,15 @@ export const DEFAULT_SETTINGS: RoomSettings = {
   powers: false,
 };
 
+/** Quién puede entrar. Las de `code` no salen en la lista: hay que tener el código. */
+export type RoomAccess = "public" | "password" | "friends" | "code";
+export const ROOM_ACCESS: readonly RoomAccess[] = ["public", "password", "friends", "code"];
+export const MAX_ROOM_PASSWORD = 40;
+
+/** Por qué no se puede entrar a una sala. */
+export type EnterRefusal =
+  | "not_found" | "password_required" | "wrong_password" | "friends_only" | "kicked" | "racing" | "full";
+
 export type RoomPhase = "lobby" | "countdown" | "running" | "scoring" | "intermission" | "ended";
 
 export interface PlayerView {
@@ -110,6 +120,10 @@ export type ClientMessage =
   | { t: "chat"; text: string }
   | { t: "addBot"; level: BotLevel }
   | { t: "removeBot"; slot: number }
+  /** Quien manda decide quién entra. Con `password`, la contraseña nueva. */
+  | { t: "access"; access: RoomAccess; password?: string }
+  /** Saca a una persona de la sala; ya no puede volver a entrar. */
+  | { t: "kick"; slot: number }
   /** Al terminar la partida, el anfitrión empieza otra con la misma gente. */
   | { t: "rematch" }
   /** Al terminar la partida, cualquier jugador lleva a todos de vuelta a la sala. */
@@ -190,6 +204,8 @@ export type ServerMessage =
       roomCode: string;
       phase: RoomPhase;
       settings: RoomSettings;
+      /** Quien viene de una página anterior no lo conoce: por eso es opcional. */
+      access?: RoomAccess;
       players: PlayerView[];
       round: number;
       serverTime: number;
@@ -207,7 +223,7 @@ export type ServerMessage =
     }
   | { t: "pong"; n: number; tc: number; ts: number }
   | { t: "players"; players: PlayerView[] }
-  | { t: "settings"; settings: RoomSettings }
+  | { t: "settings"; settings: RoomSettings; access?: RoomAccess }
   | ({ t: "countdown"; serverTime: number; epoch: number; settings: RoomSettings } & RoundView)
   | { t: "tick"; ts: number; players: TickPlayer[] }
   /** `closesAt`: ya llegó alguien; a esa hora del servidor se cierra la ronda para los demás. */
@@ -286,6 +302,16 @@ export function parseClientMessage(raw: unknown): ClientMessage | null {
 
     case "removeBot":
       return Number.isSafeInteger(data.slot) ? { t: "removeBot", slot: data.slot as number } : null;
+
+    case "kick":
+      return Number.isSafeInteger(data.slot) ? { t: "kick", slot: data.slot as number } : null;
+
+    case "access": {
+      if (!ROOM_ACCESS.includes(data.access as RoomAccess)) return null;
+      const password = typeof data.password === "string" ? data.password : undefined;
+      if (password !== undefined && password.length > MAX_ROOM_PASSWORD) return null;
+      return { t: "access", access: data.access as RoomAccess, password };
+    }
 
     case "power":
       return data.kind === "mud" || data.kind === "shield" ? { t: "power", kind: data.kind } : null;

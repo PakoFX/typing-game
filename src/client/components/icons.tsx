@@ -24,6 +24,9 @@ import { GoogleLogoIcon } from "@phosphor-icons/react/dist/csr/GoogleLogo";
 import { EyeIcon } from "@phosphor-icons/react/dist/csr/Eye";
 import { RobotIcon } from "@phosphor-icons/react/dist/csr/Robot";
 import { ShareNetworkIcon } from "@phosphor-icons/react/dist/csr/ShareNetwork";
+import { LockIcon } from "@phosphor-icons/react/dist/csr/Lock";
+import { UserPlusIcon } from "@phosphor-icons/react/dist/csr/UserPlus";
+import { UsersIcon } from "@phosphor-icons/react/dist/csr/Users";
 import { DesktopIcon } from "@phosphor-icons/react/dist/csr/Desktop";
 import { DeviceMobileIcon } from "@phosphor-icons/react/dist/csr/DeviceMobile";
 import { ShieldIcon } from "@phosphor-icons/react/dist/csr/Shield";
@@ -57,6 +60,9 @@ export {
   GoogleLogoIcon as GoogleLogo,
   RobotIcon as Robot,
   ShareNetworkIcon as ShareNetwork,
+  LockIcon as Lock,
+  UserPlusIcon as UserPlus,
+  UsersIcon as Users,
   ShieldIcon as Shield,
   SkullIcon as Skull,
   TrophyIcon as Trophy,

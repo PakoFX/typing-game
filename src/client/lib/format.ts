@@ -9,3 +9,10 @@ export function countdown(ms: number) {
 /** «2026-12-23» → «23 de diciembre». En UTC: es una fecha, no un instante. */
 export const formatDay = (day: string) =>
   new Date(`${day}T00:00:00Z`).toLocaleDateString("es-MX", { day: "numeric", month: "long", timeZone: "UTC" });
+
+export const CATEGORY_NAMES: Record<string, string> = {
+  historia: "Historia y Cultura", ciencia: "Ciencia y Naturaleza",
+  tecnologia: "Tecnología y Computación", geografia: "Geografía y Universo",
+};
+export const DIFFICULTY_NAMES = { facil: "Fácil", normal: "Normal", dificil: "Difícil" };
+export const MODE_NAMES = { normal: "Normal", sudden_death: "Muerte súbita", vidas: "Por vidas" };

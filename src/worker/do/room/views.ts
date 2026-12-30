@@ -53,6 +53,7 @@ export function welcomeView(room: RoomState, slots: readonly Slot[], me: Slot | 
     roomCode: room.roomCode,
     phase: room.phase,
     settings: room.settings,
+    access: room.access,
     players: playerViews(room, slots),
     round: room.round,
     serverTime: Date.now(),

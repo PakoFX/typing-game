@@ -2,21 +2,26 @@ import { DurableObject } from "cloudflare:workers";
 import { LIVES_BY_DIFFICULTY, MAX_PLAYERS } from "../../shared/constants";
 import { ulid } from "../../shared/ids";
 import { findItem, DEFAULT_MOUNT, NO_HAT } from "../../shared/stable";
-import { parseClientMessage, parseDevice, type ClientMessage, type PowerKind, type RoundEndView } from "../../shared/protocol";
+import {
+  CLOSE_KICKED, parseClientMessage, parseDevice, type ClientMessage, type EnterRefusal, type PowerKind, type RoomAccess, type RoundEndView,
+} from "../../shared/protocol";
 import type { FinishStatus } from "../../shared/scoring";
 import { sanitizeChat, sanitizeNickname } from "../../shared/text-normalize";
 import { charsOf, type TypingConfig } from "../../shared/typing-rules";
 import { computeWpm } from "../../shared/wpm";
 import type { Env } from "../index";
 import {
-  createSlot, resetForRematch, emptyRoom, SLOT_DEFAULTS, ensureOwner, findSlot, isColorFree, ROUND_HARD_CAP_MS,
+  createSlot, type Identity, keyOf, resetForRematch, emptyRoom, SLOT_DEFAULTS, ensureOwner, findSlot, isColorFree, ROUND_HARD_CAP_MS,
   sanitizeSettings, uniqueNickname,
 } from "./room/lobby";
+import { areFriends } from "../lib/friends";
+import { hashPassword, verifyPassword } from "../lib/password";
 import { dailyPhrase } from "../lib/daily";
 import { advanceBots, createBot, isRacingBot, planEnd, planMistakes, planRun } from "./room/bots";
 import { usePower } from "./room/powers";
 import { countPhraseUse, pickPhrase, RECENT_PHRASES } from "./room/phrases";
 import { closingJobs, matchEndJob } from "./room/closing";
+import { RoomDirectory } from "./room/RoomDirectory";
 import { RoomPersistence } from "./room/RoomPersistence";
 import { RoomSockets } from "./room/RoomSockets";
 import { RoomTimers, type TimerKind } from "./room/RoomTimers";
@@ -57,6 +62,7 @@ export class RaceRoom extends DurableObject<Env> {
   private timers: RoomTimers;
   private sockets: RoomSockets;
   private persistence: RoomPersistence;
+  private directory: RoomDirectory;
 
   /** Hay una ronda eligiendo frase: un segundo «iniciar» no debe crear otra. */
   private starting = false;
@@ -68,6 +74,7 @@ export class RaceRoom extends DurableObject<Env> {
     this.timers = new RoomTimers(ctx.storage);
     this.sockets = new RoomSockets(ctx);
     this.persistence = new RoomPersistence(ctx.storage, env.DB, this.timers);
+    this.directory = new RoomDirectory(env.DB);
 
     // Nada atiende peticiones hasta que el estado está cargado.
     ctx.blockConcurrencyWhile(async () => {
@@ -113,6 +120,9 @@ export class RaceRoom extends DurableObject<Env> {
       }
       await this.timers.set("idle", Date.now() + IDLE_CLOSE_MS);
       if (ranked) await this.timers.set("autoStart", Date.now() + RANKED_ARRIVAL_MS);
+    } else if (!this.room.ranked) {
+      const refusal = await this.refusalFor(who);
+      if (refusal) return Response.json({ error: refusal }, { status: 403 });
     }
     if (watch) return this.admitWatcher();
     if (this.room.ranked && !(who.userId && this.room.ranked.roster.includes(who.userId))) {
@@ -142,6 +152,44 @@ export class RaceRoom extends DurableObject<Env> {
     // El reto del día no tiene a quién esperar.
     if (this.room.daily !== null) this.ctx.waitUntil(this.startNextRound());
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /** Null si puede pasar. Quien ya tiene su lugar siempre puede volver a él. */
+  private async refusalFor(who: Identity): Promise<EnterRefusal | null> {
+    if (findSlot(this.slots, who)) return null;
+    if (this.room.kicked.includes(keyOf(who))) return "kicked";
+    if (this.room.access === "password") {
+      return this.room.unlocked.includes(keyOf(who)) ? null : "password_required";
+    }
+    if (this.room.access === "friends") {
+      const host = this.slots.find((s) => s.isOwner)?.userId;
+      return host && who.userId && await areFriends(this.env.DB, host, who.userId) ? null : "friends_only";
+    }
+    return null;
+  }
+
+  /** Se llama antes de abrir el socket: da la contraseña y dice por qué no se puede entrar. */
+  async enter(who: Identity, password: string | null, watch: boolean): Promise<EnterRefusal | null> {
+    if (!this.room.roomCode) return "not_found";
+    let refusal = await this.refusalFor(who);
+    if (refusal === "password_required" && password !== null) {
+      const stored = this.room.password;
+      if (!stored || !(await verifyPassword(password, stored))) return "wrong_password";
+      // La cambiaron mientras se comprobaba.
+      if (this.room.password !== stored) return "password_required";
+      this.room.unlocked = [...this.room.unlocked.slice(-199), keyOf(who)];
+      await this.save();
+      refusal = null;
+    }
+    if (refusal || watch || findSlot(this.slots, who)) return refusal;
+    if (this.room.phase !== "lobby" || this.starting) return "racing";
+    return this.slots.filter((s) => !s.gone && s.bot === null).length >= MAX_PLAYERS ? "full" : null;
+  }
+
+  /** La cuenta de quien ocupa un lugar, solo para quien también está en la sala. */
+  async accountAt(asker: string, slot: number): Promise<string | null> {
+    if (!this.slots.some((s) => s.userId === asker && !s.gone)) return null;
+    return this.slots.find((s) => s.slot === slot && !s.gone)?.userId ?? null;
   }
 
   /** Quien mira recibe lo mismo que los demás, pero no ocupa lugar. */
@@ -259,7 +307,7 @@ export class RaceRoom extends DurableObject<Env> {
   /** Cambios que solo valen antes de empezar. */
   private async handleLobby(
     slot: Slot,
-    msg: Extract<ClientMessage, { t: "setName" | "setColor" | "setTint" | "ready" | "settings" | "addBot" | "removeBot" }>,
+    msg: Extract<ClientMessage, { t: "setName" | "setColor" | "setTint" | "ready" | "settings" | "addBot" | "removeBot" | "access" | "kick" }>,
   ) {
     if (this.room.phase !== "lobby" || this.starting) return;
 
@@ -267,8 +315,13 @@ export class RaceRoom extends DurableObject<Env> {
       if (!slot.isOwner || this.room.ranked || this.room.daily !== null) return;
       this.room.settings = sanitizeSettings({ ...this.room.settings, ...msg.settings });
       await this.save();
-      this.sockets.broadcast({ t: "settings", settings: this.room.settings });
+      this.broadcastSettings();
       return;
+    }
+
+    if (msg.t === "access" || msg.t === "kick") {
+      if (!slot.isOwner || this.room.ranked || this.room.daily !== null) return;
+      return msg.t === "access" ? this.setAccess(slot, msg.access, msg.password) : this.kick(slot, msg.slot);
     }
 
     if (msg.t === "addBot" || msg.t === "removeBot") {
@@ -288,6 +341,39 @@ export class RaceRoom extends DurableObject<Env> {
     } else {
       slot.isReady = msg.ready;
     }
+    await this.save();
+    this.broadcastPlayers();
+  }
+
+  private async setAccess(owner: Slot, access: RoomAccess, password?: string) {
+    // Sin cuenta no hay amigos, y sin contraseña no hay nada que pedir.
+    if (access === "friends" && !owner.userId) return;
+    if (access === "password") {
+      if (password) {
+        const stored = await hashPassword(password);
+        if (!owner.isOwner || this.room.phase !== "lobby") return; // cambió mientras se cifraba
+        this.room.password = stored;
+        this.room.unlocked = [];
+      }
+      if (!this.room.password) return;
+    }
+    this.room.access = access;
+    await this.save();
+    this.broadcastSettings();
+  }
+
+  private broadcastSettings() {
+    this.sockets.broadcast({ t: "settings", settings: this.room.settings, access: this.room.access });
+  }
+
+  private async kick(owner: Slot, target: number) {
+    const slot = this.slots.find((s) => s.slot === target && !s.gone);
+    if (!slot || slot === owner || slot.bot !== null) return;
+    this.room.kicked.push(keyOf(slot));
+    slot.connected = false;
+    slot.disconnectedAt = null;
+    slot.gone = true;
+    this.sockets.closeSlot(slot, CLOSE_KICKED, "El anfitrión te sacó de la sala.");
     await this.save();
     this.broadcastPlayers();
   }
@@ -710,8 +796,10 @@ export class RaceRoom extends DurableObject<Env> {
   private async closeRoom(reason: string) {
     this.releaseRanked();
     this.sockets.broadcast({ t: "roomClosed", reason });
+    const { roomCode } = this.room;
     this.room = emptyRoom(Date.now());
     this.slots = []; // sin slots, los cierres que lleguen después no encuentran dueño
+    this.ctx.waitUntil(this.directory.publish(this.room, this.slots, roomCode));
     this.timers.reset();
     if (this.saveTimer !== null) clearTimeout(this.saveTimer);
     this.saveTimer = null;
@@ -728,7 +816,17 @@ export class RaceRoom extends DurableObject<Env> {
     if (this.saveTimer !== null) clearTimeout(this.saveTimer);
     this.saveTimer = null;
     this.room.lastActivity = Date.now();
+    this.keepReachable();
     await this.ctx.storage.put("state", { room: this.room, slots: this.slots });
+    this.ctx.waitUntil(this.directory.publish(this.room, this.slots));
+  }
+
+  /** Si la sala «solo amigos» la hereda un invitado, nadie más podría entrar: queda con el código. */
+  private keepReachable() {
+    const owner = this.slots.find((s) => s.isOwner && !s.gone);
+    if (this.room.access !== "friends" || !owner || owner.userId) return;
+    this.room.access = "code";
+    this.broadcastSettings();
   }
 
   /**

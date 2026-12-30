@@ -1,4 +1,5 @@
-import type { BotLevel, Device, RoomPhase, RoomSettings, RoundEndView, StandingView } from "../../../shared/protocol";
+import type { StoredPassword } from "../../lib/password";
+import type { BotLevel, Device, RoomAccess, RoomPhase, RoomSettings, RoundEndView, StandingView } from "../../../shared/protocol";
 import type { FinishStatus, RankedEntry } from "../../../shared/scoring";
 import type { TypingState } from "../../../shared/typing-rules";
 
@@ -85,6 +86,11 @@ export interface RoomState {
   daily: string | null;
   history: RankedEntry[][];
   standings: StandingView[];
+  access: RoomAccess;
+  password: StoredPassword | null;
+  /** Quiénes ya dieron la contraseña, y a quiénes se sacó (ver `keyOf`). */
+  unlocked: string[];
+  kicked: string[];
   /** Cuándo se cierra la ronda en curso, desde que llega la primera persona. */
   closesAt?: number | null;
   lastRound: RoundEndView | null;

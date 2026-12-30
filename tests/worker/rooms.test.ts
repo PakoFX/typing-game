@@ -1,0 +1,222 @@
+import { beforeEach, describe, expect, test } from "vitest";
+import { createUser, env, inside, join, one, ORIGIN, tryJoin, until, worker } from "./helpers";
+
+let n = 0;
+let code = "";
+beforeEach(async () => {
+  code = `SALA${String(++n).padStart(2, "0")}`;
+  await env.DB.prepare("DELETE FROM open_rooms").run();
+});
+
+async function register(username: string) {
+  const res = await call("POST", "/api/auth/register", { username, password: "clave-de-prueba-larga" });
+  const { user } = await res.json<{ user: { id: string } }>();
+  return { id: user.id, cookie: res.headers.get("set-cookie")!.split(";")[0]! };
+}
+const call = (method: string, path: string, body?: object, cookie = "", ip = "1.1.1.1") => worker.fetch(ORIGIN + path, {
+  method, headers: { origin: ORIGIN, "content-type": "application/json", cookie, "cf-connecting-ip": ip },
+  body: body && JSON.stringify(body),
+});
+interface Listed { code: string; host: string; people: number; bots: number; joinable: boolean; friends: string[]; access: string }
+const list = async (cookie = "") => (await (await call("GET", "/api/rooms", undefined, cookie)).json<{ rooms: Listed[] }>()).rooms;
+const enter = async (body: object, cookie = "", ip?: string) => {
+  const res = await call("POST", "/api/rooms/enter", { room: code, ...body }, cookie, ip);
+  const data = await res.json<{ reason?: string; ok?: boolean }>();
+  return data.ok ? "ok" : data.reason ?? res.status;
+};
+const listed = (what: string, check: (rows: Listed[]) => boolean, cookie = "") => settle(async () => check(await list(cookie)), what);
+async function settle(check: () => Promise<boolean>, what: string) {
+  for (let i = 0; i < 100; i++) {
+    if (await check()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error(`no pasó: ${what}`);
+}
+const setAccess = async (owner: Awaited<ReturnType<typeof join>>, access: string, password?: string) => {
+  const from = owner.inbox.length;
+  owner.send({ t: "access", access, password });
+  return (await owner.wait("settings", from)).access;
+};
+
+describe("la lista de salas", () => {
+  test("una sala nace oculta; al hacerla pública sale, se actualiza y al vaciarse desaparece", async () => {
+    const ana = await join(code, "Ana");
+    expect(await list()).toEqual([]);
+    expect(await setAccess(ana, "public")).toBe("public");
+    await listed("sale", (r) => r.length === 1);
+    expect((await list())[0]).toMatchObject({ code, host: "Ana", people: 1, bots: 0, joinable: true, access: "public" });
+
+    ana.send({ t: "addBot", level: "facil" });
+    const beto = await join(code, "Beto");
+    await listed("dos personas y un bot", (r) => r[0]?.people === 2 && r[0].bots === 1);
+    ana.send({ t: "start" });
+    await listed("corriendo", (r) => r[0]?.joinable === false);
+
+    beto.ws.close();
+    ana.ws.close();
+    await listed("vacía", (r) => r.length === 0);
+  });
+
+  test("al cerrarse por inactividad se quita, y no se enseñan ids ni reglas de más", async () => {
+    const ana = await join(code, "Ana");
+    await setAccess(ana, "public");
+    await listed("sale", (r) => r.length === 1);
+    expect(JSON.stringify(await list())).not.toMatch(/host_id|member|password|updated/);
+    await inside(code, (r) => { r.room.lastActivity = 0; return r.onTimer("idle"); });
+    await listed("cerrada", (r) => r.length === 0);
+  });
+
+  test("una fila olvidada no se enseña", async () => {
+    await env.DB.prepare("INSERT INTO open_rooms VALUES ('VIEJA1','public','X',NULL,1,0,'lobby','{}','[]',?)")
+      .bind(Date.now() - 46 * 60_000).run();
+    expect(await list()).toEqual([]);
+  });
+});
+
+describe("contraseña", () => {
+  test("sin ella nadie entra ni mira; con ella sí, y quien ya estaba no la necesita", async () => {
+    const ana = await join(code, "Ana");
+    const beto = await join(code, "Beto");
+    expect(await setAccess(ana, "password", "secreta")).toBe("password");
+    expect((await tryJoin(code, "Caro")).status).toBe(403);
+    expect((await tryJoin(code, "Caro", { watch: true })).status).toBe(403);
+    beto.ws.close();
+    await join(code, "Beto");
+
+    const { cookie } = await register("CaroClave");
+    expect(await enter({}, cookie)).toBe("password_required");
+    expect(await enter({ password: "otra" }, cookie)).toBe("wrong_password");
+    expect(await enter({ password: "secreta" }, cookie)).toBe("ok");
+    const { id } = (await one<{ id: string }>("SELECT id FROM users WHERE username = 'CaroClave'"))!;
+    await join(code, "Caro", { user: id });
+    // No se guarda en claro ni se cuenta a nadie.
+    expect(await inside(code, (r) => JSON.stringify(r.room))).not.toContain("secreta");
+    expect(JSON.stringify(ana.inbox)).not.toContain("secreta");
+  });
+
+  test("un invitado queda reconocido por su cookie", async () => {
+    await setAccess(await join(code, "Ana"), "password", "secreta");
+    const res = await call("POST", "/api/rooms/enter", { room: code, password: "secreta" });
+    const cookie = res.headers.get("set-cookie")!.split(";")[0]!;
+    const socket = await worker.fetch(`${ORIGIN}/ws/room?room=${code}&name=Eva`, { headers: { upgrade: "websocket", origin: ORIGIN, cookie } });
+    expect(socket.status).toBe(101);
+    socket.webSocket!.accept();
+    expect(await enter({}, "", "9.9.9.9")).toBe("password_required");
+  });
+
+  test("probar contraseñas se frena, y cambiarla olvida a quien sabía la anterior", async () => {
+    const ana = await join(code, "Ana");
+    await setAccess(ana, "password", "secreta");
+    for (let i = 0; i < 5; i++) expect(await enter({ password: `no${i}` }, "", "2.2.2.2")).toBe("wrong_password");
+    expect(await enter({ password: "secreta" }, "", "2.2.2.2")).toBe(429);
+
+    const { cookie } = await register("SabeVieja");
+    expect(await enter({ password: "secreta" }, cookie)).toBe("ok");
+    await setAccess(ana, "password", "nueva");
+    expect(await enter({}, cookie)).toBe("password_required");
+  });
+
+  test("solo quien manda la cambia, y no se puede pedir contraseña sin ponerla", async () => {
+    const ana = await join(code, "Ana");
+    const beto = await join(code, "Beto");
+    beto.send({ t: "access", access: "public" });
+    ana.send({ t: "access", access: "password" });
+    ana.send({ t: "access", access: "friends" }); // es invitada: no tiene amigos
+    expect(await setAccess(ana, "public")).toBe("public");
+    expect(ana.inbox.filter((m) => m.t === "settings")).toHaveLength(1);
+  });
+});
+
+describe("amigos", () => {
+  const friends = async (cookie: string) => (await call("GET", "/api/friends", undefined, cookie)).json<{
+    friends: { username: string; room: { code: string } | null }[]; incoming: string[]; outgoing: string[];
+  }>();
+  const add = async (body: object, cookie: string) => (await call("POST", "/api/friends/add", body, cookie)).json<{ friends?: boolean; error?: string }>();
+
+  test("pedir, aceptar y quitar; nadie se acepta a sí mismo", async () => {
+    const [ana, beto] = [await register("AnaAmiga"), await register("BetoAmigo")];
+    expect((await call("GET", "/api/friends")).status).toBe(401);
+    expect(await add({ username: "anaamiga" }, ana.cookie)).toMatchObject({ error: "Ese eres tú." });
+    expect(await add({ username: "nadie-asi" }, ana.cookie)).toHaveProperty("error");
+
+    expect(await add({ username: "betoamigo" }, ana.cookie)).toMatchObject({ friends: false });
+    expect(await add({ username: "BetoAmigo" }, ana.cookie)).toMatchObject({ friends: false }); // insistir no acepta
+    expect(await friends(ana.cookie)).toMatchObject({ friends: [], outgoing: ["BetoAmigo"] });
+    expect(await friends(beto.cookie)).toMatchObject({ friends: [], incoming: ["AnaAmiga"] });
+
+    expect(await add({ username: "AnaAmiga" }, beto.cookie)).toMatchObject({ friends: true });
+    expect((await friends(ana.cookie)).friends).toEqual([{ username: "BetoAmigo", room: null }]);
+    await call("POST", "/api/friends/remove", { username: "BetoAmigo" }, ana.cookie);
+    expect(await friends(beto.cookie)).toEqual({ friends: [], incoming: [], outgoing: [] });
+  });
+
+  test("«solo amigos»: la ven y entran ellos, y nadie más", async () => {
+    const [ana, beto, caro] = [await register("AnaSala"), await register("BetoSala"), await register("CaroSala")];
+    await add({ username: "BetoSala" }, ana.cookie);
+    expect(await enter({}, beto.cookie)).toBe("not_found");
+    const host = await join(code, "Ana", { user: ana.id });
+    await setAccess(host, "friends");
+    // Una solicitud sin contestar todavía no es amistad.
+    expect(await enter({}, beto.cookie)).toBe("friends_only");
+    await add({ username: "AnaSala" }, beto.cookie);
+
+    await listed("Beto la ve", (r) => r.length === 1 && r[0]!.friends[0] === "AnaSala", beto.cookie);
+    expect(await list(caro.cookie)).toEqual([]);
+    expect(await list()).toEqual([]);
+    expect(await enter({}, beto.cookie)).toBe("ok");
+    expect(await enter({}, caro.cookie)).toBe("friends_only");
+    expect(await enter({ watch: true }, caro.cookie)).toBe("friends_only");
+    expect((await tryJoin(code, "Caro", { user: caro.id })).status).toBe(403);
+    expect((await friends(beto.cookie)).friends).toMatchObject([{ username: "AnaSala", room: { code } }]);
+
+    // Ana se va y la hereda un invitado que entró antes: queda con el código, no cerrada para todos.
+    host.send({ t: "access", access: "code" });
+    await join(code, "Eva");
+    await setAccess(host, "friends");
+    host.send({ t: "leave" });
+    await until(async () => await inside(code, (r) => r.room.access) === "code", "acceso con código");
+  });
+
+  test("desde la sala se agrega por lugar; quien no está en ella no puede preguntar", async () => {
+    const [ana, beto, caro] = [await register("AnaLugar"), await register("BetoLugar"), await register("CaroLugar")];
+    await join(code, "Ana", { user: ana.id });
+    await join(code, "Otro apodo", { user: beto.id });
+    await join(code, "Invitada");
+    expect(await add({ room: code, slot: 1 }, ana.cookie)).toEqual({ username: "BetoLugar", friends: false });
+    expect(await add({ room: code, slot: 2 }, ana.cookie)).toHaveProperty("error");
+    expect(await add({ room: code, slot: 0 }, caro.cookie)).toHaveProperty("error");
+  });
+
+  test("borrar la cuenta borra sus amistades", async () => {
+    const [ana, beto] = [await register("AnaBorra"), await register("BetoBorra")];
+    await add({ username: "BetoBorra" }, ana.cookie);
+    const res = await call("POST", "/api/auth/delete", { username: "AnaBorra", password: "clave-de-prueba-larga" }, ana.cookie);
+    expect(res.status).toBe(200);
+    expect(await one("SELECT 1 FROM friendships WHERE ? IN (low_id, high_id)", beto.id)).toBeNull();
+  });
+});
+
+test("a quien se saca no puede volver, y solo saca quien manda", async () => {
+  const id = await createUser("Beto");
+  const ana = await join(code, "Ana");
+  const beto = await join(code, "Beto", { user: id });
+  beto.send({ t: "kick", slot: 0 });
+  ana.send({ t: "kick", slot: 0 }); // a sí misma, no
+  ana.send({ t: "kick", slot: 1 });
+  await until(() => beto.closed, "expulsión");
+  expect(beto.closed!.code).toBe(4010);
+  await until(() => ana.last("players")?.players.length === 1, "solo queda Ana");
+  expect(await (await tryJoin(code, "Beto", { user: id })).json()).toEqual({ error: "kicked" });
+  expect((await tryJoin(code, "Beto", { user: id, watch: true })).status).toBe(403);
+});
+
+test("entrar avisa si no existe, si ya corren o si está llena", async () => {
+  expect(await enter({})).toBe("not_found");
+  const ana = await join(code, "Ana");
+  for (const name of ["B", "C", "D", "E", "F"]) await join(code, name);
+  expect(await enter({})).toBe("full");
+  expect(await enter({ watch: true })).toBe("ok");
+  ana.send({ t: "start" });
+  await ana.wait("countdown");
+  expect(await enter({})).toBe("racing");
+});

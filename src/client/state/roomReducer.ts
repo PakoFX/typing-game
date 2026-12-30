@@ -1,6 +1,6 @@
 import {
   DEFAULT_SETTINGS, type OfficialTyping, type PlayerView, type RoomPhase, type RoomSettings,
-  type RoundEndView, type RoundView, type ServerMessage, type TickPlayer,
+  type RoomAccess, type RoundEndView, type RoundView, type ServerMessage, type TickPlayer,
 } from "../../shared/protocol";
 import { charsOf, initialState } from "../../shared/typing-rules";
 import type { SocketStatus } from "../engine/RaceSocket";
@@ -14,6 +14,7 @@ export interface RoomState {
   mySlot: number;
   phase: RoomPhase;
   settings: RoomSettings;
+  access: RoomAccess;
   ranked: boolean;
   daily: boolean;
   watching: boolean;
@@ -32,7 +33,7 @@ export interface RoomState {
 export function initialRoom(roomCode: string): RoomState {
   return {
     roomCode, status: "connecting", error: null, mySlot: -1, phase: "lobby",
-    settings: DEFAULT_SETTINGS, ranked: false, daily: false, watching: false, players: [], tick: new Map(),
+    settings: DEFAULT_SETTINGS, access: "code", ranked: false, daily: false, watching: false, players: [], tick: new Map(),
     round: null, official: null, closesAt: null, lastRound: null, chat: [], power: null,
   };
 }
@@ -60,6 +61,7 @@ export function roomReducer(s: RoomState, msg: Action): RoomState {
       const room: RoomState = {
         ...initialRoom(msg.roomCode), status: "open", phase: msg.phase,
         ranked: msg.ranked, daily: msg.daily, watching: msg.watching, mySlot: msg.you.slot, players: msg.players, settings: msg.settings,
+        access: msg.access ?? "code",
         round: msg.race && roundView(msg.race), closesAt: msg.closesAt ?? null, lastRound: msg.lastRound,
         chat: msg.roomCode === s.roomCode ? s.chat : [],
       };
@@ -68,7 +70,7 @@ export function roomReducer(s: RoomState, msg: Action): RoomState {
     case "players":
       return { ...s, players: msg.players };
     case "settings":
-      return { ...s, settings: msg.settings };
+      return { ...s, settings: msg.settings, access: msg.access ?? s.access };
     case "countdown":
       return adopt({
         ...s, phase: "countdown", settings: msg.settings, round: roundView(msg),
@@ -102,7 +104,7 @@ export function roomReducer(s: RoomState, msg: Action): RoomState {
       return { ...s, error: msg.message };
     case "roomClosed":
       return { ...s, status: "closed", error: `Sala cerrada: ${msg.reason}` };
-    case "pong":
-      return s;
+    default:
+      return s; // `pong`, o algo de un servidor más nuevo que esta página
   }
 }

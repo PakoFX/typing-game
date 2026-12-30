@@ -40,6 +40,7 @@ export async function deleteAccount(request: Request, env: Env, user: SessionUse
         WHERE id = ?`,
     ).bind(hash, salt, Date.now(), user.id),
     ...PERSONAL_TABLES.map((table) => run(`DELETE FROM ${table} WHERE user_id = ?`)),
+    run("DELETE FROM friendships WHERE ? IN (low_id, high_id)"),
     run("UPDATE users SET referred_by = NULL WHERE referred_by = ?"),
     run("UPDATE round_results SET nickname = 'Cuenta borrada', user_id = NULL WHERE user_id = ?"),
     run("UPDATE match_results SET nickname = 'Cuenta borrada', user_id = NULL WHERE user_id = ?"),
