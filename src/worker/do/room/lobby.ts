@@ -1,4 +1,4 @@
-import { MAX_LIVES, MAX_PLAYERS } from "../../../shared/constants";
+import { MAX_LIVES, MAX_PLAYERS, SILK_COLORS } from "../../../shared/constants";
 import { DEFAULT_SETTINGS, type Device, type RoomSettings } from "../../../shared/protocol";
 import { DEFAULT_MOUNT, NO_HAT } from "../../../shared/stable";
 import type { RoomState, Slot } from "./types";
@@ -7,9 +7,7 @@ import type { RoomState, Slot } from "./types";
 
 export const ROUND_HARD_CAP_MS = 5 * 60 * 1000;
 
-export const COLORS: readonly string[] = [
-  "#e63946", "#457b9d", "#2a9d8f", "#e9c46a", "#9d4edd", "#f4a261",
-];
+export const COLORS: readonly string[] = SILK_COLORS.map((c) => c.hex);
 
 export function emptyRoom(now: number): RoomState {
   return {

@@ -1,5 +1,5 @@
 import { BOT_WPM, type BotLevel, type RoomSettings } from "../../shared/protocol";
-import { LIVES_BY_DIFFICULTY, MAX_LIVES, MAX_PLAYERS } from "../../shared/constants";
+import { LIVES_BY_DIFFICULTY, MAX_LIVES, MAX_PLAYERS, SILK_COLORS } from "../../shared/constants";
 import { useEffect, useRef, useState } from "react";
 import { RoomAccessPanel } from "../components/AccessPicker";
 import { AddFriendButton } from "../components/Friends";
@@ -15,8 +15,6 @@ import { copyToClipboard, inviteUrl, watchUrl } from "../lib/links";
 import { prefersTint, rememberTint } from "../lib/tint";
 import type { RoomModel } from "../state/useRoomConnection";
 
-const COLOR_NAMES = ["Rojo", "Azul", "Verde", "Amarillo", "Violeta", "Naranja"];
-const COLORS = ["#e63946", "#457b9d", "#2a9d8f", "#e9c46a", "#9d4edd", "#f4a261"];
 
 export function Lobby({ room, onLeave }: { room: RoomModel; onLeave: () => void }) {
   const chatRef = useRef<HTMLInputElement>(null);
@@ -229,9 +227,9 @@ function Participants({ room }: { room: RoomModel }) {
       </div>
 
       <ul className="player-list">
-        {room.players.map((p) => (
+        {room.players.map((p, i) => (
           <li key={p.slot} className={p.slot === room.mySlot ? "me" : ""}>
-            <SaddleNumber slot={p.slot} color={p.color} />
+            <SaddleNumber number={i + 1} color={p.color} />
             <Silks slot={p.slot} color={p.color} size={24} title={`Colores de ${p.nickname}`} />
             <HorseIcon slot={p.slot} size={24} mount={p.mount} hat={p.hat} tint={p.tint ? p.color : undefined} />
             <span className="player-name">{p.nickname}</span>
@@ -281,14 +279,14 @@ function Participants({ room }: { room: RoomModel }) {
 
       <div className="row colors">
         <span className="row-label"><PaintBrush size={15} /> Tus colores</span>
-        {COLORS.map((c, i) => (
+        {SILK_COLORS.map(({ hex: c, name }) => (
           <button
             key={c}
-            aria-label={COLOR_NAMES[i]} aria-pressed={me?.color === c}
+            aria-label={name} aria-pressed={me?.color === c}
             className={`swatch${me?.color === c ? " on" : ""}`}
             style={{ ["--c" as string]: c }}
             disabled={usedColors.has(c)}
-            title={usedColors.has(c) ? "Ya lo tiene otro jinete" : "Elegir este color"}
+            title={usedColors.has(c) ? "Ya lo tiene otro jinete" : name}
             onClick={() => room.send({ t: "setColor", color: c })}
           >
             <Silks slot={room.mySlot < 0 ? 0 : room.mySlot} color={c} size={26} />

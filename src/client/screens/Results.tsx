@@ -107,7 +107,7 @@ function PhotoFinish({ end, players }: { end: RoundEndView; players: PlayerView[
         const atras = finished ? Math.min(58, ((r.finishMs! - lider) / lider) * 110) : 62;
         return (
           <div className="pf-row" key={r.slot} style={{ paddingLeft: `calc(74% - ${atras}%)` }}>
-            <SaddleNumber slot={r.slot} color={bySlot.get(r.slot)?.color ?? "#91a396"} />
+            <SaddleNumber number={players.findIndex((p) => p.slot === r.slot) + 1} color={bySlot.get(r.slot)?.color ?? "#91a396"} />
             <HorseIcon slot={r.slot} size={26} mount={bySlot.get(r.slot)?.mount} hat={bySlot.get(r.slot)?.hat}
               tint={bySlot.get(r.slot)?.tint ? bySlot.get(r.slot)!.color : undefined} />
             <span className="pf-name">{r.nickname}</span>

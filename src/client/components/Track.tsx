@@ -43,7 +43,7 @@ export const Track = memo(function Track({ players, tick, textLength, mySlot, ma
 
   return (
     <div className="track-list">
-      {players.map((p) => {
+      {players.map((p, i) => {
         const t = tick.get(p.slot);
         // Fuera de carrera ya no hay racha ni tropiezo que enseñar.
         const state = t?.done ? "normal" : t?.state;
@@ -53,7 +53,7 @@ export const Track = memo(function Track({ players, tick, textLength, mySlot, ma
           <div key={p.slot} className={`lane${p.slot === mySlot ? " lane-mine" : ""}${mud && !mud.blocked ? " lane-mud" : ""}`}>
             {/* Dorsal, colores de cuadra y nombre: el orden del programa. */}
             <div className="lane-id">
-              <SaddleNumber slot={p.slot} color={p.color} />
+              <SaddleNumber number={i + 1} color={p.color} />
               <Silks slot={p.slot} color={p.color} size={22} title={`Colores de ${p.nickname}`} />
               <span className="lane-name">
                 {p.nickname}

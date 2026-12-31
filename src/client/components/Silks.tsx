@@ -99,12 +99,14 @@ export function Silks({
 
 /**
  * Dorsal. En el hipódromo el número va en el paño de la silla, no en el
- * caballo, y es lo primero que se busca en el programa.
+ * caballo, y es lo primero que se busca en el programa. Es el orden en la lista
+ * de la sala, no el lugar interno: ese deja huecos cuando alguien se va. Con 0
+ * (ya no está en la sala) se muestra una raya.
  */
-export function SaddleNumber({ slot, color }: { slot: number; color: string }) {
+export function SaddleNumber({ number, color }: { number: number; color: string }) {
   return (
     <span className="saddle" style={{ ["--silk" as string]: color }}>
-      {slot + 1}
+      {number || "–"}
     </span>
   );
 }

@@ -5,6 +5,8 @@ La versión vigente aparece al pie de la página y sale de `package.json`. El pr
 ## 1.10.1
 
 - En la sala, junto a cada persona se ve si ya son amigos, si tu solicitud sigue pendiente o si puedes aceptar la suya.
+- Los números de los participantes van seguidos aunque alguien se salga.
+- Cuatro colores más: rosa, verde limón, celeste y azul rey.
 
 ## 1.10.0
 
