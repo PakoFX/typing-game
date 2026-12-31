@@ -26,6 +26,8 @@
   "vars": {
     // Fija a propósito: los enlaces del correo y el regreso de Google no se
     // deducen de la petición. En local la cambia .dev.vars.
+    // Con esta gente conectada ya no se abren salas nuevas (src/worker/lib/capacity.ts).
+    "MAX_ONLINE": "500",
     "APP_ORIGIN": "https://caballos.pakofx.online",
     "EMAIL_FROM": "Caballos <no-responder@correo.caballos.pakofx.online>",
   },

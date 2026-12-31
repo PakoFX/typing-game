@@ -442,3 +442,36 @@ test("cien personas a la vez: entran, comparten colores, corren con poderes y se
   const bytes = await inside(code, (r) => JSON.stringify({ room: r.room, slots: r.slots }).length);
   console.log("PESO tick", JSON.stringify(ana!.last("tick")).length, "estado", bytes);
 }, 30_000);
+
+describe("tope de gente conectada", () => {
+  const load = () => one<{ n: number }>("SELECT COALESCE(SUM(people), 0) AS n FROM room_load WHERE code = ?", code).then((r) => r!.n);
+
+  test("cuenta a quien está en cualquier sala, también las que no salen en la lista", async () => {
+    const ana = await join(code, "Ana");
+    const beto = await join(code, "Beto");
+    ana.send({ t: "addBot", level: "facil" });
+    await expect.poll(load).toBe(2);
+    beto.send({ t: "leave" });
+    await expect.poll(load).toBe(1);
+    ana.send({ t: "leave" });
+    await expect.poll(load).toBe(0);
+  });
+
+  test("lleno: no se abre otra sala, pero sí se entra a una abierta", async () => {
+    const ana = await join(code, "Ana");
+    const open = () => call("POST", "/api/rooms", {});
+    const socket = (query: string) => worker.fetch(`${ORIGIN}/ws/room?${query}`, { headers: { origin: ORIGIN, upgrade: "websocket" } });
+    expect((await open()).status).toBe(200);
+    await env.DB.prepare("INSERT INTO room_load VALUES ('OTRA00', 500, ?)").bind(Date.now()).run();
+    const refused = await open();
+    expect(refused.status).toBe(503);
+    expect(await refused.json()).toMatchObject({ reason: "server_full" });
+    expect((await socket("room=NUEVA0&name=X&create=1")).status).toBe(503);
+    expect((await socket(`room=${code}&name=Beto`)).status).toBe(101);
+    // Una fila vieja es de una sala que ya no está.
+    await env.DB.prepare("UPDATE room_load SET updated_at = 1 WHERE code = 'OTRA00'").run();
+    expect((await open()).status).toBe(200);
+    await env.DB.prepare("DELETE FROM room_load").run();
+    ana.ws.close();
+  });
+});

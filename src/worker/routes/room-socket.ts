@@ -1,5 +1,6 @@
 import type { Env } from "../index";
 import { fail, isSameOrigin } from "../lib/http";
+import { refuseNewRoom } from "../lib/capacity";
 import { roomStub } from "../lib/rooms";
 import { ensureGuestId, getSessionUser } from "../lib/session";
 import { matchmaker } from "./ranked";
@@ -37,6 +38,11 @@ export async function handleRoomSocket(request: Request, env: Env, ctx: Executio
   if (wantsRanked && watch) return fail(403, "no_se_puede_mirar");
   const ranked = wantsRanked && user ? await matchmaker(env).authorize(user.id, code) : null;
   if (wantsRanked && !ranked) return fail(403, "ranked_no_asignado");
+
+  if (url.searchParams.get("create") === "1" && !ranked) {
+    const full = await refuseNewRoom(env);
+    if (full) return full;
+  }
 
   const headers = new Headers(request.headers);
   headers.set("x-auth-user", user?.id ?? "");

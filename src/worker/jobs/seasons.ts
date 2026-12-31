@@ -108,6 +108,7 @@ export async function gc(env: Env, now = Date.now()): Promise<string> {
     env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(now),
     env.DB.prepare("DELETE FROM solo_attempts WHERE created_at < ?").bind(now - 86_400_000),
     env.DB.prepare("DELETE FROM open_rooms WHERE updated_at < ?").bind(now - STALE_MS),
+    env.DB.prepare("DELETE FROM room_load WHERE updated_at < ?").bind(now - STALE_MS),
     env.DB.prepare("DELETE FROM room_invites WHERE created_at < ?").bind(now - 3_600_000),
     env.DB.prepare("DELETE FROM presence WHERE seen_at < ?").bind(now - 3_600_000),
     env.DB.prepare("DELETE FROM auth_tokens WHERE expires_at < ?").bind(now),

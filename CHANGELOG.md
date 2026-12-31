@@ -4,8 +4,9 @@ La versión vigente aparece al pie de la página y sale de `package.json`. El pr
 
 ## 1.13.1
 
+- Freno de seguridad: con 500 personas conectadas ya no se abren salas nuevas. Entrar o volver a una abierta sí se puede.
 - En salas con más de 8 personas se manda solo lo que cambió: con cien, unas seis veces menos datos para cada una.
-- Guardar el avance cada segundo ya no detiene los mensajes de la sala.
+- Guardar el avance ya no detiene los mensajes de la sala, y con mucha gente se hace cada 3 segundos.
 
 ## 1.13.0
 

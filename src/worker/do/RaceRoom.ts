@@ -41,6 +41,8 @@ const FINISH_GRACE_MS = 30_000;
 const IDLE_CLOSE_MS = 30 * 60 * 1000;
 /** El tecleo se guarda como mucho una vez por segundo: cada escritura se factura. */
 const SAVE_INTERVAL_MS = 1000;
+/** Con mucha gente cada guardado copia mucho más. */
+const CROWD_SAVE_INTERVAL_MS = 3000;
 /** Ranked: espera a que lleguen todos, pausa al estar completos y descanso entre rondas. */
 const RANKED_ARRIVAL_MS = 30_000;
 const RANKED_READY_MS = 4_000;
@@ -505,7 +507,9 @@ export class RaceRoom extends DurableObject<Env> {
     if (run.typing.done) {
       if (run.typing.outcome === "finished") await this.finish(slot, elapsed);
       else this.exitRace(slot, "eliminated");
-      await this.save();
+      // Cien llegadas casi juntas serían cien copias de la sala; el cierre de la ronda sí se confirma.
+      if (this.slots.length > CROWD) this.scheduleSave();
+      else await this.save();
     } else {
       if (!applied) this.correct(slot);
       this.scheduleSave();
@@ -871,15 +875,17 @@ export class RaceRoom extends DurableObject<Env> {
   // ------------------------------------------------------------- estado
 
   /**
-   * `unconfirmed` no retiene los mensajes hasta que el disco confirme: perder el
-   * último segundo de tecleo es aceptable, y esperar frenaba a toda la sala.
+   * `progress`: solo avanzó el tecleo. No retiene los mensajes hasta que el disco
+   * confirme (perder un momento de tecleo es aceptable y esperar frenaba a toda la
+   * sala) ni toca la lista de salas, que no lo enseña.
    */
-  private async save(unconfirmed = false) {
+  private async save(progress = false) {
     if (this.saveTimer !== null) clearTimeout(this.saveTimer);
     this.saveTimer = null;
     this.room.lastActivity = Date.now();
     this.keepReachable();
-    await this.ctx.storage.put("state", { room: this.room, slots: this.slots }, { allowUnconfirmed: unconfirmed });
+    await this.ctx.storage.put("state", { room: this.room, slots: this.slots }, { allowUnconfirmed: progress });
+    if (progress) return;
     const slots = this.slots.map((s) => (s.connected && !s.bot && !this.sockets.isOpen(s) ? { ...s, connected: false } : s));
     this.ctx.waitUntil(this.directory.publish(this.room, slots));
   }
@@ -900,7 +906,7 @@ export class RaceRoom extends DurableObject<Env> {
     this.saveTimer ??= setTimeout(() => {
       this.saveTimer = null;
       this.ctx.waitUntil(this.save(true));
-    }, SAVE_INTERVAL_MS);
+    }, this.slots.length > CROWD ? CROWD_SAVE_INTERVAL_MS : SAVE_INTERVAL_MS);
   }
 
   private scheduleTick() {

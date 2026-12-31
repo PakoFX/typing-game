@@ -20,7 +20,7 @@ export function listing(room: RoomState, slots: readonly Slot[]) {
   };
 }
 
-/** Mantiene en D1 la fila de esta sala. Escribe solo si cambió algo de lo que se enseña. */
+/** Mantiene en D1 la fila de esta sala y cuánta gente tiene. Escribe solo si cambió algo de lo que se enseña. */
 export class RoomDirectory {
   private published: string | null = null;
   private at = 0;
@@ -31,9 +31,10 @@ export class RoomDirectory {
 
   publish(room: RoomState, slots: readonly Slot[], code = room.roomCode): Promise<void> {
     const row = listing(room, slots);
-    const next = JSON.stringify(row);
+    const people = slots.filter((s) => s.bot === null && s.connected && !s.gone).length;
+    const next = JSON.stringify([row, people]);
     const now = Date.now();
-    if (!code || (next === this.published && (row === null || now - this.at < REFRESH_MS))) return this.queue;
+    if (!code || (next === this.published && ((row === null && people === 0) || now - this.at < REFRESH_MS))) return this.queue;
     this.published = next;
     this.at = now;
     const statement = row === null
@@ -42,7 +43,12 @@ export class RoomDirectory {
           `INSERT OR REPLACE INTO open_rooms (code, access, host, host_id, people, bots, phase, settings, member_ids, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).bind(code, row.access, row.host, row.hostId, row.people, row.bots, row.phase, row.settings, row.members, now);
-    this.queue = this.queue.then(async () => { await statement.run(); }).catch((err) => {
+    // Las de ranked viven aparte: su código podría coincidir con el de otra.
+    const key = room.ranked ? `ranked:${code}` : code;
+    const load = people === 0
+      ? this.db.prepare("DELETE FROM room_load WHERE code = ?").bind(key)
+      : this.db.prepare("INSERT OR REPLACE INTO room_load (code, people, updated_at) VALUES (?, ?, ?)").bind(key, people, now);
+    this.queue = this.queue.then(async () => { await this.db.batch([statement, load]); }).catch((err) => {
       // La sala funciona igual sin salir en la lista; el próximo cambio lo reintenta.
       this.published = null;
       console.error("no se pudo actualizar la lista de salas", err);

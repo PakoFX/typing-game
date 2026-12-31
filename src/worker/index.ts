@@ -15,6 +15,7 @@ import { handleRoomSocket } from "./routes/room-socket";
 import { gc, rolloverSeasons } from "./jobs/seasons";
 import type { Matchmaker } from "./do/Matchmaker";
 import type { RaceRoom } from "./do/RaceRoom";
+import { refuseNewRoom } from "./lib/capacity";
 import { track } from "./lib/metrics";
 import { checkOrigin, fail, json } from "./lib/http";
 import { getSessionUser } from "./lib/session";
@@ -38,6 +39,8 @@ export interface Env {
   RESEND_API_KEY?: string;
   EMAIL_FROM?: string;
   APP_ORIGIN: string;
+  /** Con cuántas personas conectadas se dejan de abrir salas. */
+  MAX_ONLINE?: string;
   /** Solo en local: Google y Resend simulados (scripts/fake-services.ts). */
   SERVICES_BASE?: string;
 }
@@ -62,6 +65,8 @@ export default {
           return Response.json({ ok: true, phase: 4 });
 
         case "POST /api/rooms": {
+          const full = await refuseNewRoom(env);
+          if (full) return full;
           const code = newRoomCode();
           track(env, "room_create");
           return json({ roomCode: code });
