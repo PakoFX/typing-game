@@ -8,6 +8,7 @@ La versión vigente aparece al pie de la página y sale de `package.json`. El pr
 - Con más de 8 en la pista se ven los tres primeros y quienes van junto a ti, con tu lugar y un botón para ver a todos.
 - Con más de 8, quien recibe lodo queda a salvo 6 segundos, y solo se avisa de los poderes que te tocan.
 - Puntúan los diez primeros en llegar. Con más de diez personas se comparten los colores.
+- «@Pako_FX» vuelve a llevar a GitHub, y el pie de página queda alineado.
 
 ## 1.12.0
 

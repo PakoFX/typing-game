@@ -1,6 +1,6 @@
 import { version } from "../../../package.json";
 
-export const AUTHOR_URL = "https://github.com/Francisco-Xavier-Viveros-Salmones";
+export const AUTHOR_URL = "https://github.com/PakoFX";
 export const THANKS_URL = "https://github.com/WanderTheWeeb";
 /** La música es de otra persona: va acreditada, no escondida. */
 export const MUSIC_CREDIT = "Moonchild — M72";
