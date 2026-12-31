@@ -1,4 +1,5 @@
 import { normalizeUsername } from "../../shared/auth-validate";
+import type { FriendTie } from "../../shared/protocol";
 import type { Env } from "../index";
 import { pairOf } from "../lib/friends";
 import { fail, json, readBody } from "../lib/http";
@@ -33,6 +34,25 @@ export async function listFriends(env: Env, user: SessionUser) {
     incoming: results.filter((r) => !r.accepted && !r.mine).map((r) => r.username),
     outgoing: results.filter((r) => !r.accepted && r.mine).map((r) => r.username),
   });
+}
+
+/** GET /api/friends/room?room=&ranked=1 — qué relación hay con cada lugar de la sala; sin relación no aparece. */
+export async function friendsInRoom(url: URL, env: Env, user: SessionUser) {
+  const code = url.searchParams.get("room") ?? "";
+  if (!/^[A-Z0-9]{6}$/.test(code)) return fail(400, "El código de sala son 6 caracteres.");
+  const people = await roomStub(env, code, url.searchParams.get("ranked") === "1").accountsBeside(user.id);
+  const ties: Record<number, FriendTie> = {};
+  if (people.length > 0) {
+    const { results } = await env.DB.prepare(
+      `SELECT CASE WHEN low_id = ?1 THEN high_id ELSE low_id END AS id, requested_by = ?1 AS mine, accepted_at IS NOT NULL AS accepted
+         FROM friendships WHERE ?1 IN (low_id, high_id)`,
+    ).bind(user.id).all<{ id: string; mine: number; accepted: number }>();
+    for (const { slot, userId } of people) {
+      const row = results.find((r) => r.id === userId);
+      if (row) ties[slot] = row.accepted ? "friends" : row.mine ? "outgoing" : "incoming";
+    }
+  }
+  return json({ ties });
 }
 
 async function findPerson(env: Env, user: SessionUser, body: Record<string, unknown>): Promise<Person | null> {

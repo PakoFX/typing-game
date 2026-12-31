@@ -2,6 +2,10 @@
 
 La versión vigente aparece al pie de la página y sale de `package.json`. El primer número cambia con una reescritura, el segundo con funciones nuevas y el tercero con correcciones.
 
+## 1.10.1
+
+- En la sala, junto a cada persona se ve si ya son amigos, si tu solicitud sigue pendiente o si puedes aceptar la suya.
+
 ## 1.10.0
 
 - La portada muestra las salas abiertas, con quién las organiza, cuánta gente hay y sus reglas. Se entra o se mira con un botón.

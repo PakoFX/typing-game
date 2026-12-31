@@ -1,8 +1,8 @@
 import { useState } from "react";
 import useSWR from "swr";
-import type { RoomAccess } from "../../shared/protocol";
+import type { FriendTie, RoomAccess } from "../../shared/protocol";
 import { fetcher, post } from "../lib/api";
-import { UserPlus, X } from "./icons";
+import { UserPlus, Users, X } from "./icons";
 import { Retry } from "./Retry";
 
 interface FriendsData {
@@ -86,17 +86,27 @@ export function Friends({ onEnter }: { onEnter: (code: string, watch: boolean) =
 export function AddFriendButton({ room, ranked, slot, nickname }: {
   room: string; ranked: boolean; slot: number; nickname: string;
 }) {
-  const [result, setResult] = useState<string | null>(null);
-  if (result) return <span className="muted friend-result" role="status">{result}</span>;
+  // Todos los botones de la sala comparten esta consulta: SWR la hace una sola vez.
+  const { data, error, mutate } = useSWR<{ ties: Record<number, FriendTie> }>(
+    `/api/friends/room?room=${room}${ranked ? "&ranked=1" : ""}`, fetcher, { refreshInterval: 5000 });
+  const [failure, setFailure] = useState<string | null>(null);
+  if (failure) return <span className="muted friend-result" role="status">{failure}</span>;
+  // Hasta saberlo no se ofrece agregar a quien quizá ya es de tus amigos.
+  if (!data && !error) return null;
+
+  const tie = data?.ties[slot];
+  if (tie === "friends") return <span className="friend-result is-friend" title="Son amigos"><Users size={15} weight="fill" /> Amigos</span>;
+  if (tie === "outgoing") return <span className="muted friend-result">Solicitud enviada</span>;
+  const label = tie === "incoming" ? `Aceptar la solicitud de ${nickname}` : `Agregar a ${nickname} a tus amigos`;
   return (
-    <button className="btn btn-sm btn-ghost" aria-label={`Agregar a ${nickname} a tus amigos`} title="Agregar a amigos"
+    <button className={`btn btn-sm ${tie === "incoming" ? "btn-primary" : "btn-ghost"}`} aria-label={label} title={label}
       onClick={async () => {
         try {
-          const res = await post<{ friends: boolean }>("/api/friends/add", { room, ranked, slot });
-          setResult(res.friends ? "Son amigos" : "Solicitud enviada");
+          await post("/api/friends/add", { room, ranked, slot });
+          await mutate();
         } catch (err) {
-          setResult((err as Error).message);
+          setFailure((err as Error).message);
         }
-      }}><UserPlus size={15} /></button>
+      }}><UserPlus size={15} />{tie === "incoming" && " Aceptar"}</button>
   );
 }

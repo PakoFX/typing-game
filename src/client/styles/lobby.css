@@ -29,6 +29,7 @@
 .friend-alert { color: var(--sodium); }
 .friend-add { margin: 0 0 8px; }
 .friend-result { font-size: 0.8rem; }
+.is-friend { display: inline-flex; align-items: center; gap: 5px; color: var(--green-flag); }
 .access-row { margin-top: 0; }
 .access-row select { flex: 1; }
 .field .access-row .input { margin-bottom: 0; }

@@ -40,6 +40,9 @@ export type Device = "phone" | "pc";
 export const parseDevice = (value: unknown): Device | null =>
   value === "phone" || value === "pc" ? value : null;
 
+/** Con otra cuenta: amistad, o una solicitud suya o mía sin contestar. */
+export type FriendTie = "friends" | "incoming" | "outgoing";
+
 /** `storm` es lodo para todos los rivales a la vez. */
 export type PowerKind = "mud" | "shield" | "storm";
 export const POWER_KINDS: readonly PowerKind[] = ["mud", "shield", "storm"];

@@ -202,6 +202,25 @@ describe("amigos", () => {
     expect(await add({ room: code, slot: 0 }, caro.cookie)).toHaveProperty("error");
   });
 
+  test("la sala dice con quién ya hay amistad o solicitud, sin revelar cuentas", async () => {
+    const [ana, beto, caro] = [await register("AnaLazo"), await register("BetoLazo"), await register("CaroLazo")];
+    await join(code, "Ana", { user: ana.id });
+    await join(code, "Apodo", { user: beto.id });
+    await join(code, "Invitada");
+    const ties = async (cookie: string) =>
+      (await call("GET", `/api/friends/room?room=${code}`, undefined, cookie)).json<{ ties: object }>();
+    expect(await ties(ana.cookie)).toEqual({ ties: {} });
+    await add({ room: code, slot: 1 }, ana.cookie);
+    expect(await ties(ana.cookie)).toEqual({ ties: { 1: "outgoing" } });
+    expect(await ties(beto.cookie)).toEqual({ ties: { 0: "incoming" } });
+    await add({ room: code, slot: 0 }, beto.cookie);
+    expect(await ties(ana.cookie)).toEqual({ ties: { 1: "friends" } });
+    // Quien no está en la sala no se entera de quién hay, aunque tenga amistad con alguien de ella.
+    await add({ username: "AnaLazo" }, caro.cookie);
+    expect(await ties(caro.cookie)).toEqual({ ties: {} });
+    expect((await call("GET", `/api/friends/room?room=${code}`)).status).toBe(401);
+  });
+
   test("borrar la cuenta borra sus amistades", async () => {
     const [ana, beto] = [await register("AnaBorra"), await register("BetoBorra")];
     await add({ username: "BetoBorra" }, ana.cookie);

@@ -9,7 +9,7 @@ import { challenge, personalBest, phraseRecords, soloResult } from "./routes/sol
 import { dailyBoard } from "./routes/daily";
 import { getStable, saveStable } from "./routes/stable";
 import { rankedLeave, rankedQueue, rankedStatus } from "./routes/ranked";
-import { addFriend, listFriends, removeFriend } from "./routes/friends";
+import { addFriend, friendsInRoom, listFriends, removeFriend } from "./routes/friends";
 import { enterRoom, listRooms } from "./routes/rooms";
 import { handleRoomSocket } from "./routes/room-socket";
 import { gc, rolloverSeasons } from "./jobs/seasons";
@@ -73,11 +73,13 @@ export default {
           return await enterRoom(request, env, await getSessionUser(env, request, ctx));
 
         case "GET /api/friends":
+        case "GET /api/friends/room":
         case "POST /api/friends/add":
         case "POST /api/friends/remove": {
           const user = await getSessionUser(env, request, ctx);
           if (!user) return fail(401, "Para tener amigos necesitas una cuenta.");
           if (route === "GET /api/friends") return await listFriends(env, user);
+          if (route === "GET /api/friends/room") return await friendsInRoom(url, env, user);
           return route === "POST /api/friends/add" ? await addFriend(request, env, user) : await removeFriend(request, env, user);
         }
 

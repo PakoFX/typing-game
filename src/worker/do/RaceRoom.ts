@@ -192,6 +192,13 @@ export class RaceRoom extends DurableObject<Env> {
     return this.slots.find((s) => s.slot === slot && !s.gone)?.userId ?? null;
   }
 
+  /** Las demás cuentas de la sala y su lugar, solo para quien también está en ella. */
+  async accountsBeside(asker: string): Promise<{ slot: number; userId: string }[]> {
+    const here = this.slots.filter((s) => !s.gone && s.userId !== null);
+    if (!here.some((s) => s.userId === asker)) return [];
+    return here.filter((s) => s.userId !== asker).map((s) => ({ slot: s.slot, userId: s.userId! }));
+  }
+
   /** Quien mira recibe lo mismo que los demás, pero no ocupa lugar. */
   private admitWatcher(): Response {
     if (this.room.ranked || this.room.daily !== null) {
