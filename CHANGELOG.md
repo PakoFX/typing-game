@@ -2,6 +2,11 @@
 
 La versión vigente aparece al pie de la página y sale de `package.json`. El primer número cambia con una reescritura, el segundo con funciones nuevas y el tercero con correcciones.
 
+## 1.13.1
+
+- En salas con más de 8 personas se manda solo lo que cambió: con cien, unas seis veces menos datos para cada una.
+- Guardar el avance cada segundo ya no detiene los mensajes de la sala.
+
 ## 1.13.0
 
 - Las salas pasan de 6 a 100 personas. Ranked sigue en 6.

@@ -247,7 +247,11 @@ export type ServerMessage =
   | { t: "players"; players: PlayerView[] }
   | { t: "settings"; settings: RoomSettings; access?: RoomAccess }
   | ({ t: "countdown"; serverTime: number; epoch: number; settings: RoomSettings } & RoundView)
-  | { t: "tick"; ts: number; players: TickPlayer[] }
+  /**
+   * Con `moved`, `players` trae solo a quien cambió en algo más que su avance, y
+   * `moved` a los que nada más avanzaron: slot, índice, slot, índice…
+   */
+  | { t: "tick"; ts: number; players: TickPlayer[]; moved?: number[] }
   /** `closesAt`: ya llegó alguien; a esa hora del servidor se cierra la ronda para los demás. */
   | { t: "finished"; slot: number; rank: number; finishMs: number; wpm: number; closesAt?: number | null }
   | ({ t: "roundEnd" } & RoundEndView)

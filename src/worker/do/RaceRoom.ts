@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { LIVES_BY_DIFFICULTY, MAX_PLAYERS } from "../../shared/constants";
+import { CROWD, LIVES_BY_DIFFICULTY, MAX_PLAYERS } from "../../shared/constants";
 import { ulid } from "../../shared/ids";
 import { findItem, DEFAULT_MOUNT, NO_HAT } from "../../shared/stable";
 import {
@@ -28,7 +28,7 @@ import { RoomTimers, type TimerKind } from "./room/RoomTimers";
 import { awardWalkover, isRoundOver, scoreRound, soleSurvivor } from "./room/round";
 import type { RoomState, Slot } from "./room/types";
 import { applyFrame, newRun, resetEpoch } from "./room/typing";
-import { countdownView, playerViews, tickView, welcomeView } from "./room/views";
+import { countdownView, playerViews, TickDiff, tickView, welcomeView } from "./room/views";
 
 const COUNTDOWN_MS = 3500;
 /** La primera salida con poderes da tiempo de leer qué hace cada uno. */
@@ -68,6 +68,7 @@ export class RaceRoom extends DurableObject<Env> {
   private starting = false;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private botTimer: ReturnType<typeof setTimeout> | null = null;
+  private ticks = new TickDiff();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -586,6 +587,7 @@ export class RaceRoom extends DurableObject<Env> {
     const isFirst = room.phase === "lobby";
     const startAt = now + (isFirst && room.settings.powers ? GUIDE_COUNTDOWN_MS : COUNTDOWN_MS);
 
+    this.ticks.reset();
     room.round += 1;
     room.seq = 0;
     room.phase = "countdown";
@@ -868,12 +870,16 @@ export class RaceRoom extends DurableObject<Env> {
 
   // ------------------------------------------------------------- estado
 
-  private async save() {
+  /**
+   * `unconfirmed` no retiene los mensajes hasta que el disco confirme: perder el
+   * último segundo de tecleo es aceptable, y esperar frenaba a toda la sala.
+   */
+  private async save(unconfirmed = false) {
     if (this.saveTimer !== null) clearTimeout(this.saveTimer);
     this.saveTimer = null;
     this.room.lastActivity = Date.now();
     this.keepReachable();
-    await this.ctx.storage.put("state", { room: this.room, slots: this.slots });
+    await this.ctx.storage.put("state", { room: this.room, slots: this.slots }, { allowUnconfirmed: unconfirmed });
     const slots = this.slots.map((s) => (s.connected && !s.bot && !this.sockets.isOpen(s) ? { ...s, connected: false } : s));
     this.ctx.waitUntil(this.directory.publish(this.room, slots));
   }
@@ -893,12 +899,13 @@ export class RaceRoom extends DurableObject<Env> {
   private scheduleSave() {
     this.saveTimer ??= setTimeout(() => {
       this.saveTimer = null;
-      this.ctx.waitUntil(this.save());
+      this.ctx.waitUntil(this.save(true));
     }, SAVE_INTERVAL_MS);
   }
 
   private scheduleTick() {
-    this.sockets.scheduleTick(() => tickView(this.slots), this.slots.length);
+    this.sockets.scheduleTick(
+      () => (this.slots.length > CROWD ? this.ticks.next(this.slots) : tickView(this.slots)), this.slots.length);
   }
 
   private broadcastPlayers() {

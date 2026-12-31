@@ -84,7 +84,15 @@ export function roomReducer(s: RoomState, msg: Action): RoomState {
       return s.round ? adopt(s, msg) : s;
     case "tick":
       if (!s.round) return s;
-      return { ...s, phase: "running", tick: new Map(msg.players.map(p => [p.slot, p])) };
+      {
+        const tick = new Map(msg.moved ? s.tick : []);
+        for (const p of msg.players) tick.set(p.slot, p);
+        for (let i = 0; i + 1 < (msg.moved?.length ?? 0); i += 2) {
+          const p = tick.get(msg.moved![i]!);
+          if (p) tick.set(p.slot, { ...p, index: msg.moved![i + 1]! });
+        }
+        return { ...s, phase: "running", tick };
+      }
     case "finished": {
       if (!s.round) return s;
       const tick = new Map(s.tick);
