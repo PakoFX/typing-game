@@ -1,5 +1,5 @@
 import { BOT_WPM, type BotLevel, type RoomSettings } from "../../shared/protocol";
-import { LIVES_BY_DIFFICULTY, MAX_LIVES, MAX_PLAYERS, SILK_COLORS } from "../../shared/constants";
+import { LIVES_BY_DIFFICULTY, MAX_LIVES, MAX_PLAYERS, MAX_RANKED_PLAYERS, SILK_COLORS } from "../../shared/constants";
 import { useEffect, useRef, useState } from "react";
 import { RoomAccessPanel } from "../components/AccessPicker";
 import { AddFriendButton, InviteFriends } from "../components/Friends";
@@ -220,11 +220,13 @@ function Participants({ room }: { room: RoomModel }) {
     rememberTint(on);
     room.send({ t: "setTint", on });
   }
-  const usedColors = new Set(room.players.filter(p => p.slot !== room.mySlot).map(p => p.color));
+  const othersColors = new Set(room.players.filter(p => p.slot !== room.mySlot).map(p => p.color));
+  // Con más gente que colores se comparten.
+  const usedColors = SILK_COLORS.every((c) => othersColors.has(c.hex)) ? new Set<string>() : othersColors;
   return (
     <section className="panel">
       <div className="panel-head">
-        <h3>Participantes <span className="muted">{room.players.length}/6</span></h3>
+        <h3>Participantes <span className="muted">{room.players.length}/{room.ranked ? MAX_RANKED_PLAYERS : MAX_PLAYERS}</span></h3>
       </div>
 
       <ul className="player-list">

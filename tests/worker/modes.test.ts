@@ -4,6 +4,7 @@ import { BOT_ACCURACY, POWER_COST, type BotLevel } from "../../src/shared/protoc
 import { computeAccuracy } from "../../src/shared/wpm";
 import { dailyPhrase, mexicoDay } from "../../src/worker/lib/daily";
 import { planMistakes, planRun } from "../../src/worker/do/room/bots";
+import { MAX_PLAYERS } from "../../src/shared/constants";
 import { CATEGORIES } from "../../src/shared/phrase-key";
 import { pickPhrase } from "../../src/worker/do/room/phrases";
 import { createUser, env, inside, join, one, openGate, ORIGIN, tryJoin, until, worker } from "./helpers";
@@ -81,13 +82,13 @@ describe("bots", () => {
     const ana = await join(code, "Ana");
     const beto = await join(code, "Beto");
     beto.send({ t: "addBot", level: "normal" });
-    for (let i = 0; i < 6; i++) ana.send({ t: "addBot", level: "normal" });
-    await until(() => ana.last("players")?.players.length === 6, "sala llena");
-    expect(ana.last("players")!.players.filter((p) => p.isBot)).toHaveLength(4);
+    for (let i = 0; i < MAX_PLAYERS; i++) ana.send({ t: "addBot", level: "normal" });
+    await until(() => ana.last("players")?.players.length === MAX_PLAYERS, "sala llena");
+    expect(ana.last("players")!.players.filter((p) => p.isBot)).toHaveLength(MAX_PLAYERS - 2);
 
     await join(code, "Caro");
     const names = ana.last("players")!.players;
-    expect(names).toHaveLength(6);
+    expect(names).toHaveLength(MAX_PLAYERS);
     expect(names.some((p) => p.nickname === "Caro")).toBe(true);
   });
 

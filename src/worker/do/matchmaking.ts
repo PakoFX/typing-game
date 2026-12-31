@@ -1,4 +1,4 @@
-import { MAX_PLAYERS } from "../../shared/constants";
+import { MAX_RANKED_PLAYERS } from "../../shared/constants";
 import { MIN_RANKED_PLAYERS } from "../../shared/elo";
 
 /** Reglas de emparejamiento, sin estado ni reloj propios. */
@@ -40,5 +40,5 @@ export function pickGroup(queue: readonly Waiting[], now: number): Waiting[] | n
   return [...queue]
     .sort((a, b) =>
       Math.abs(a.rating - oldest.rating) - Math.abs(b.rating - oldest.rating) || a.since - b.since)
-    .slice(0, MAX_PLAYERS);
+    .slice(0, MAX_RANKED_PLAYERS);
 }

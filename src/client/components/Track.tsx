@@ -1,4 +1,6 @@
-import { memo, useEffect, useRef } from "react";
+import { memo, useEffect, useRef, useState } from "react";
+import { CROWD } from "../../shared/constants";
+import { raceOrder, visibleLanes } from "../lib/pack";
 import type { PlayerView, TickPlayer } from "../../shared/protocol";
 import type { RoomModel } from "../state/useRoomConnection";
 import { mudOn } from "../lib/power";
@@ -7,6 +9,8 @@ import { SaddleNumber, Silks } from "./Silks";
 
 /** Sin avanzar este tiempo, la montura se para. Da para teclear despacio sin que se trabe. */
 const REST_MS = 900;
+/** Cada cuánto cambian de lugar los carriles: a cada avance no daría tiempo de leerlos. */
+const REORDER_MS = 1000;
 
 interface TrackProps {
   players: PlayerView[];
@@ -20,6 +24,17 @@ interface TrackProps {
 
 export const Track = memo(function Track({ players, tick, textLength, mySlot, maxLives, power }: TrackProps) {
   const laneRefs = useRef(new Map<number, HTMLDivElement>());
+
+  const crowd = players.length > CROWD;
+  const [all, setAll] = useState(false);
+  const order = useRef<{ at: number; people: PlayerView[]; slots: number[] }>({ at: -Infinity, people: [], slots: [] });
+  if (crowd && (order.current.people !== players || performance.now() - order.current.at > REORDER_MS)) {
+    order.current = { at: performance.now(), people: players, slots: raceOrder(players, tick) };
+  }
+  const number = new Map(players.map((p, i) => [p.slot, i + 1]));
+  const shown = !crowd ? players
+    : (all ? order.current.slots : visibleLanes(order.current.slots, mySlot)).map((slot) => players[number.get(slot)! - 1]!);
+  const place = order.current.slots.indexOf(mySlot) + 1;
 
   const strides = useRef(new Map<number, { index: number; rest?: ReturnType<typeof setTimeout> }>());
 
@@ -38,12 +53,19 @@ export const Track = memo(function Track({ players, tick, textLength, mySlot, ma
         strides.current.set(slot, { index, rest: setTimeout(() => delete el.dataset.run, REST_MS) });
       } else if (last?.index !== index) strides.current.set(slot, { index, rest: last?.rest });
     }
-  }, [tick, textLength]);
+  }, [tick, textLength, shown.length, order.current]);
   useEffect(() => () => { for (const { rest } of strides.current.values()) clearTimeout(rest); }, []);
 
   return (
-    <div className="track-list">
-      {players.map((p, i) => {
+    <>
+    {crowd && (
+      <div className="track-head">
+        <span>{place > 0 ? <>Vas en el lugar <b>{place}</b> de {players.length}</> : `${players.length} en la pista`}</span>
+        <button className="btn btn-sm btn-ghost" onClick={() => setAll(!all)}>{all ? "Ver los cercanos" : "Ver a todos"}</button>
+      </div>
+    )}
+    <div className={`track-list${crowd ? " track-crowd" : ""}${crowd && all ? " track-all" : ""}`}>
+      {shown.map((p) => {
         const t = tick.get(p.slot);
         // Fuera de carrera ya no hay racha ni tropiezo que enseñar.
         const state = t?.done ? "normal" : t?.state;
@@ -53,7 +75,7 @@ export const Track = memo(function Track({ players, tick, textLength, mySlot, ma
           <div key={p.slot} className={`lane${p.slot === mySlot ? " lane-mine" : ""}${mud && !mud.blocked ? " lane-mud" : ""}`}>
             {/* Dorsal, colores de cuadra y nombre: el orden del programa. */}
             <div className="lane-id">
-              <SaddleNumber number={i + 1} color={p.color} />
+              <SaddleNumber number={number.get(p.slot)!} color={p.color} />
               <Silks slot={p.slot} color={p.color} size={22} title={`Colores de ${p.nickname}`} />
               <span className="lane-name">
                 {p.nickname}
@@ -98,5 +120,6 @@ export const Track = memo(function Track({ players, tick, textLength, mySlot, ma
         );
       })}
     </div>
+    </>
   );
 });

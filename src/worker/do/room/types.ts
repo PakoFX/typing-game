@@ -25,6 +25,8 @@ export interface SlotRun {
   /** Puntos para gastar en poderes. Una ronda empezada con la versión anterior no los trae. */
   points?: number;
   shield: boolean;
+  /** Hasta cuándo no le cae más lodo, en salas con mucha gente. */
+  safeUntil?: number;
 }
 
 export interface Slot {

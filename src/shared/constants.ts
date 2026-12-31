@@ -1,7 +1,11 @@
 /** Puntos estilo F1 por puesto en la ronda. Índice 0 = 1er puesto. */
-export const F1_POINTS: readonly number[] = [25, 18, 15, 12, 10, 8];
+export const F1_POINTS: readonly number[] = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 
-export const MAX_PLAYERS = 6;
+export const MAX_PLAYERS = 100;
+/** En ranked se queda corto a propósito: el Elo compara a cada quien con todos los demás. */
+export const MAX_RANKED_PLAYERS = 6;
+/** A partir de más de estos, la pista y los poderes cambian para que se pueda jugar. */
+export const CROWD = 8;
 
 /** Colores de cuadra. Se reparten en este orden: los nuevos van al final. */
 export const SILK_COLORS: readonly { hex: string; name: string }[] = [

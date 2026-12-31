@@ -153,8 +153,8 @@ async function withoutDeleted(db: D1Database, job: PersistJob): Promise<PersistJ
   const ids = players.flatMap((p) => (p.userId ? [p.userId] : []));
   if (ids.length === 0) return job;
   const { results } = await db.prepare(
-    `SELECT id FROM users WHERE deleted_at IS NOT NULL AND id IN (${ids.map(() => "?").join(",")})`,
-  ).bind(...ids).all<{ id: string }>();
+    "SELECT id FROM users WHERE deleted_at IS NOT NULL AND id IN (SELECT value FROM json_each(?))",
+  ).bind(JSON.stringify(ids)).all<{ id: string }>();
   if (results.length === 0) return job;
 
   const deleted = new Set(results.map((r) => r.id));

@@ -10,6 +10,9 @@
   .lane-id .lane-name { flex-basis: 100%; }
   .lane-id { row-gap: 2px; }
   .lane { padding: 6px; gap: 6px; }
+  .track-crowd .lane-id { flex-wrap: nowrap; }
+  .track-crowd .lane-id .silks, .track-crowd .device-mark { display: none; }
+  .track-crowd .lane-id .lane-name { flex-basis: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .panel { padding: 14px; }
   .colors.row { flex-direction: row; }
   .colors .row-label { width: 100%; }

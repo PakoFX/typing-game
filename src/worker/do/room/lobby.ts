@@ -63,13 +63,13 @@ export function createSlot(slots: readonly Slot[], who: Identity, nickname: stri
   const present = slots.filter((s) => !s.gone);
   if (present.length >= MAX_PLAYERS) return null;
 
-  const used = new Set(present.map((s) => s.color));
+  const uses = (color: string) => present.filter((s) => s.color === color).length;
   return {
     slot: slots.reduce((max, s) => Math.max(max, s.slot), -1) + 1,
     userId: who.userId,
     guestId: who.guestId,
     nickname: uniqueNickname(slots, nickname),
-    color: COLORS.find((c) => !used.has(c)) ?? COLORS[0]!,
+    color: COLORS.reduce((a, b) => (uses(b) < uses(a) ? b : a)),
     isOwner: present.length === 0,
     isReady: false,
     connected: true,
@@ -95,7 +95,9 @@ export function uniqueNickname(slots: readonly Slot[], base: string, self?: Slot
 }
 
 export function isColorFree(slots: readonly Slot[], color: string, self: Slot): boolean {
-  return COLORS.includes(color) && !slots.some((s) => !s.gone && s !== self && s.color === color);
+  const taken = new Set(slots.filter((s) => !s.gone && s !== self).map((s) => s.color));
+  // Con más gente que colores se comparten.
+  return COLORS.includes(color) && (!taken.has(color) || COLORS.every((c) => taken.has(c)));
 }
 
 /**

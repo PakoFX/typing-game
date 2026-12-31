@@ -6,7 +6,7 @@
 ![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare&logoColor=white)
 ![Bun](https://img.shields.io/badge/Bun-000000?logo=bun&logoColor=white)
 
-> Carreras de mecanografía en tiempo real para hasta seis personas. El navegador no reporta resultados: envía pulsaciones, y el servidor calcula el avance, los tiempos y la clasificación.
+> Carreras de mecanografía en tiempo real para hasta cien personas. El navegador no reporta resultados: envía pulsaciones, y el servidor calcula el avance, los tiempos y la clasificación.
 
 | | |
 | --- | --- |
@@ -24,7 +24,7 @@
 
 | Modo | Cómo funciona |
 | --- | --- |
-| Sala | De 1 a 6 personas. Puede ser pública, con contraseña, solo para amigos o solo con código o enlace. Se puede jugar como invitado, sin cuenta, y completar la sala con bots de cuatro niveles |
+| Sala | De 1 a 100 personas (6 en ranked). Puede ser pública, con contraseña, solo para amigos o solo con código o enlace. Se puede jugar como invitado, sin cuenta, y completar la sala con bots de cuatro niveles |
 | Ranked | Empareja a partir de 3 personas, o de 2 si la espera pasa de 45 segundos. Requiere cuenta. Las rondas empiezan solas |
 | Reto del día | La misma frase para todos, nueva cada medianoche del centro de México. Cuenta el mejor intento |
 | Contrarreloj | Una persona contra la grabación de su mejor marca en esa frase, o contra la de otra persona mediante un enlace |

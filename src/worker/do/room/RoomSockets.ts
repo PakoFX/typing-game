@@ -1,3 +1,4 @@
+import { CROWD } from "../../../shared/constants";
 import { CLOSE_FLOOD, CLOSE_REPLACED, type ServerMessage } from "../../../shared/protocol";
 import type { Slot } from "./types";
 
@@ -8,6 +9,8 @@ interface Attachment {
 
 /** Coalescencia de salida: 15 Hz constantes, no O(n) por pulsación. */
 const TICK_INTERVAL_MS = 66;
+/** Con mucha gente cada aviso pesa más y va a más conexiones: se manda más espaciado. */
+const CROWD_TICK_INTERVAL_MS = 200;
 
 /**
  * Cubo de fichas. Tras un corte de red llegan de golpe varios segundos de
@@ -123,13 +126,13 @@ export class RoomSockets {
     }
   }
 
-  /** Agrupa los avances de todos en un solo mensaje cada TICK_INTERVAL_MS. */
-  scheduleTick(build: () => ServerMessage) {
+  /** Agrupa los avances de todos en un solo mensaje por intervalo. */
+  scheduleTick(build: () => ServerMessage, racers: number) {
     if (this.tickTimer !== null) return;
     this.tickTimer = setTimeout(() => {
       this.tickTimer = null;
       this.broadcast(build());
-    }, TICK_INTERVAL_MS);
+    }, racers > CROWD ? CROWD_TICK_INTERVAL_MS : TICK_INTERVAL_MS);
   }
 
   private sendRaw(ws: WebSocket, payload: string) {

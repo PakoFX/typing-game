@@ -451,7 +451,7 @@ export class RaceRoom extends DurableObject<Env> {
     this.sockets.broadcast(kind === "storm"
       ? { t: "power", kind, from: slot.slot, to: -1, blocked: false, hits: views }
       : { t: "power", kind, from: slot.slot, to: views[0]!.slot, blocked: views[0]!.blocked });
-    this.sockets.scheduleTick(() => tickView(this.slots));
+    this.scheduleTick();
     this.scheduleSave();
   }
 
@@ -483,7 +483,7 @@ export class RaceRoom extends DurableObject<Env> {
     this.exitRace(slot, "dnf");
     if (slot.run.status === null) return; // la ronda no está en marcha
     this.correct(slot);
-    this.sockets.scheduleTick(() => tickView(this.slots));
+    this.scheduleTick();
     await this.save();
     await this.settle();
   }
@@ -509,7 +509,7 @@ export class RaceRoom extends DurableObject<Env> {
       if (!applied) this.correct(slot);
       this.scheduleSave();
     }
-    this.sockets.scheduleTick(() => tickView(this.slots));
+    this.scheduleTick();
     await this.settle();
   }
 
@@ -645,7 +645,7 @@ export class RaceRoom extends DurableObject<Env> {
     this.room.phase = "running";
     this.scheduleSave();
     // Sin este tick, quien no teclea nunca se entera de que la ronda empezó.
-    this.sockets.scheduleTick(() => tickView(this.slots));
+    this.scheduleTick();
     this.paceBots();
   }
 
@@ -659,7 +659,7 @@ export class RaceRoom extends DurableObject<Env> {
       this.botTimer = null;
       if (this.room.phase !== "running") return;
       this.moveBots(this.elapsed());
-      this.sockets.scheduleTick(() => tickView(this.slots));
+      this.scheduleTick();
       this.paceBots();
     }, BOT_STEP_MS);
   }
@@ -895,6 +895,10 @@ export class RaceRoom extends DurableObject<Env> {
       this.saveTimer = null;
       this.ctx.waitUntil(this.save());
     }, SAVE_INTERVAL_MS);
+  }
+
+  private scheduleTick() {
+    this.sockets.scheduleTick(() => tickView(this.slots), this.slots.length);
   }
 
   private broadcastPlayers() {

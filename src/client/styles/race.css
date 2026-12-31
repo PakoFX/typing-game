@@ -81,6 +81,14 @@
 .lane:last-child { border-bottom: 0; }
 .lane-mine { background: var(--turf-lit); }
 
+/* Con mucha gente: carriles más bajos y un tramo de la pista a la vez. */
+.track-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; color: var(--chalk); }
+.track-head b { color: var(--sodium); font-family: var(--mono); font-size: 1.15rem; }
+.track-crowd .lane { padding-block: 2px; }
+.track-crowd .lane-strip { height: 32px; }
+.track-crowd .lane-horse { transition-duration: 0.22s; }
+.track-all { max-height: 46vh; overflow-y: auto; }
+
 .lane-id { display: flex; align-items: center; gap: 7px; width: 168px; flex-wrap: wrap; }
 .lane-name { font-weight: 600; font-size: 0.86rem; overflow-wrap: anywhere; min-width: 0; flex: 1; }
 .lane-offline { font-family: var(--mono); font-size: 0.6rem; color: #ef6a80; text-transform: uppercase; }

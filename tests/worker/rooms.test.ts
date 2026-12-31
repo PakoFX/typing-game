@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from "vitest";
+import { MAX_PLAYERS, SILK_COLORS } from "../../src/shared/constants";
 import { createUser, env, inside, join, one, openGate, ORIGIN, tryJoin, until, worker } from "./helpers";
 
 let n = 0;
@@ -326,8 +327,8 @@ test("a quien se saca no puede volver, y solo saca quien manda", async () => {
 test("entrar avisa si no existe o si está llena; en carrera los bots ya no ceden su lugar", async () => {
   expect(await enter({})).toBe("not_found");
   const ana = await join(code, "Ana");
-  for (let i = 0; i < 5; i++) ana.send({ t: "addBot", level: "facil" });
-  await until(() => ana.last("players")?.players.length === 6, "bots");
+  for (let i = 1; i < MAX_PLAYERS; i++) ana.send({ t: "addBot", level: "facil" });
+  await until(() => ana.last("players")?.players.length === MAX_PLAYERS, "bots");
   expect(await enter({})).toBe("ok");
   ana.send({ t: "start" });
   await ana.wait("countdown");
@@ -403,3 +404,41 @@ test("pasar el mando: solo quien manda, y solo a una persona presente", async ()
   await new Promise((r) => setTimeout(r, 60));
   expect(beto.closed).toBeFalsy();
 });
+
+test("cien personas a la vez: entran, comparten colores, corren con poderes y se guarda todo", async () => {
+  const users = await Promise.all(Array.from({ length: 30 }, (_, i) => createUser(`Cien${i}`)));
+  const people: Awaited<ReturnType<typeof join>>[] = [];
+  for (let i = 0; i < 100; i++) people.push(await join(code, `J${i}`, i < 30 ? { user: users[i] } : {}));
+  expect((await tryJoin(code, "Una más")).status).toBe(409);
+  const [ana, beto] = people;
+  const seen = await until(() => ana!.last("players")?.players.length === 100 && ana!.last("players"), "las cien");
+  for (const c of SILK_COLORS) expect(seen.players.filter((p) => p.color === c.hex)).toHaveLength(10);
+
+  ana!.send({ t: "settings", settings: { powers: true, difficulty: "dificil", totalRounds: 1 } });
+  ana!.send({ t: "start" });
+  const cd = await ana!.wait("countdown");
+  await openGate(code);
+  await inside(code, (r) => { for (const s of r.slots) s.run!.points = 7; });
+
+  // El segundo lodo a todos no alcanza a quien se acaba de levantar ni a quien sigue en el suelo.
+  ana!.send({ t: "power", kind: "storm" });
+  const first = await ana!.wait("power");
+  expect(first.hits).toHaveLength(99);
+  const from = ana!.inbox.length;
+  beto!.send({ t: "power", kind: "storm" });
+  expect((await ana!.wait("power", from)).hits).toEqual([{ slot: 0, blocked: false }]);
+
+  await inside(code, (r) => { for (const s of r.slots) s.run!.typing = { ...s.run!.typing, state: "normal", trippedUntil: null }; });
+  await Promise.all(people.map(async (p) => {
+    p.type(cd.text, await inside(code, (r) => r.slots[people.indexOf(p)]!.epoch));
+  }));
+  const end = await ana!.wait("roundEnd");
+  expect(end.results.filter((r) => r.status === "finished")).toHaveLength(100);
+  expect(end.results.filter((r) => r.points > 0)).toHaveLength(10);
+  await inside(code, (r) => r.persistence.drain());
+  expect(await inside(code, (r) => r.persistence.pending)).toBe(false);
+  expect(await one("SELECT player_count AS n, (SELECT COUNT(*) FROM match_results WHERE match_id = m.id) AS filas FROM matches m WHERE room_code = ?", code))
+    .toEqual({ n: 100, filas: 100 });
+  const bytes = await inside(code, (r) => JSON.stringify({ room: r.room, slots: r.slots }).length);
+  console.log("PESO tick", JSON.stringify(ana!.last("tick")).length, "estado", bytes);
+}, 30_000);

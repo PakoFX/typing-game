@@ -12,3 +12,9 @@ test("cada rival en carrera tiene su punto en una letra, también los bots", () 
     { slot: 2, index: 7, color: "blue" },
   ]);
 });
+
+test("con mucha gente solo salen los puntos más cercanos", () => {
+  const tick = new Map(Array.from({ length: 100 }, (_, i) => [i, at(i, i)]));
+  const slots = rivalMarkers({ tick, players: [], mySlot: 50 }).map((m) => m.slot);
+  expect(slots).toEqual([46, 47, 48, 49, 51, 52, 53, 54]);
+});

@@ -58,7 +58,7 @@
   letter-spacing: 0.24em; color: var(--sodium);
 }
 
-.player-list { list-style: none; margin: 0; padding: 0; }
+.player-list { list-style: none; margin: 0; padding: 0; max-height: 60vh; overflow-y: auto; }
 .player-list li {
   display: flex; align-items: center; gap: 11px;
   padding: 9px 10px; border-bottom: 1px solid var(--turf-line);

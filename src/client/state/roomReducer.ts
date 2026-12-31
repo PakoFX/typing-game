@@ -1,3 +1,4 @@
+import { CROWD } from "../../shared/constants";
 import {
   DEFAULT_SETTINGS, type OfficialTyping, type PlayerView, type RoomPhase, type RoomSettings,
   type RoomAccess, type RoundEndView, type RoundView, type ServerMessage, type TickPlayer,
@@ -97,6 +98,9 @@ export function roomReducer(s: RoomState, msg: Action): RoomState {
       return { ...s, phase: msg.hasNextRound ? "intermission" : "ended",
         round: null, official: null, closesAt: null, lastRound: msg };
     case "power":
+      // Con mucha gente solo importan los que te tocan: si no, el aviso de otros taparía el tuyo.
+      if (s.players.length > CROWD && !s.watching && msg.from !== s.mySlot && msg.to !== s.mySlot
+        && !msg.hits?.some((h) => h.slot === s.mySlot)) return s;
       return { ...s, power: msg };
     case "chat":
       return { ...s, chat: [...s.chat.slice(-99), { ...msg, id: (s.chat.at(-1)?.id ?? 0) + 1 }] };

@@ -286,8 +286,8 @@ describe("casos límite", () => {
     expect(rankRound([entry({ slot: 0, status: "dnf", finishMs: null, finishSeq: null })])[0]!.points).toBe(0);
   });
 
-  test("más de 6 finishers: el 7º en adelante saca 0", () => {
-    const ranked = rankRound(Array.from({ length: 8 }, (_, i) => finisher(i, 1000 * (i + 1), i + 1)));
+  test("más de 10 finishers: el 11º en adelante saca 0", () => {
+    const ranked = rankRound(Array.from({ length: 12 }, (_, i) => finisher(i, 1000 * (i + 1), i + 1)));
     expect(ranked.map((r) => r.points)).toEqual([...F1_POINTS, 0, 0]);
   });
 });
