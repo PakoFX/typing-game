@@ -23,7 +23,12 @@ export const CATEGORY_RENAME: Record<string, string> = {
   tongue: "geografia",
 };
 
-export const CATEGORIES = ["historia", "ciencia", "tecnologia", "geografia"] as const;
+export const CATEGORIES = [
+  "historia", "ciencia", "tecnologia", "geografia", "deportes", "animales", "comida", "musica", "cine",
+  "videojuegos", "libros", "arte", "mitologia", "salud", "refranes", "trabalenguas",
+] as const;
+/** No es un tema: en cada ronda sale uno al azar. */
+export const MIX = "mezcla";
 export const LANGS = ["es", "en"] as const;
 export const DIFFICULTIES = ["facil", "normal", "dificil"] as const;
 

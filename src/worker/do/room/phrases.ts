@@ -1,3 +1,4 @@
+import { CATEGORIES, MIX } from "../../../shared/phrase-key";
 import type { RoomSettings } from "../../../shared/protocol";
 
 export interface Phrase {
@@ -19,13 +20,15 @@ export async function pickPhrase(
   settings: Pick<RoomSettings, "lang" | "category" | "difficulty">,
   recent: readonly string[] = [],
 ): Promise<Phrase | null> {
+  // Primero el tema y luego la frase: así todos salen por igual, tengan las que tengan.
+  const topic = settings.category === MIX ? CATEGORIES[Math.floor(Math.random() * CATEGORIES.length)] : settings.category;
   const { results } = await db
     .prepare(
       `SELECT id, text FROM phrases
-        WHERE lang = ? AND category = ? AND difficulty = ? AND active = 1
+        WHERE lang = ? AND topic = ? AND difficulty = ? AND active = 1
         ORDER BY times_used ASC LIMIT ?`,
     )
-    .bind(settings.lang, settings.category, settings.difficulty, SAMPLE_SIZE)
+    .bind(settings.lang, topic, settings.difficulty, SAMPLE_SIZE)
     .all<Phrase>();
   const fresh = results.filter((p) => !recent.includes(p.id));
   if (fresh.length > 0) return fresh[Math.floor(Math.random() * fresh.length)]!;

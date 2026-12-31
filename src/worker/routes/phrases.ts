@@ -48,9 +48,9 @@ export async function randomPhrase(request: Request, env: Env, ctx: ExecutionCon
   );
 
   const { results } = await env.DB.prepare(
-    `SELECT id, text, lang, category, difficulty, char_len
+    `SELECT id, text, lang, topic AS category, difficulty, char_len
        FROM phrases
-      WHERE lang = ? AND category = ? AND difficulty = ? AND active = 1
+      WHERE lang = ? AND topic = ? AND difficulty = ? AND active = 1
       ORDER BY times_used ASC
       LIMIT ?`,
   )

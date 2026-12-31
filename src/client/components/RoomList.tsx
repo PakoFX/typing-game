@@ -16,6 +16,7 @@ interface OpenRoom {
   settings: Pick<RoomSettings, "lang" | "category" | "difficulty" | "mode" | "powers">;
   friends: string[];
   joinable: boolean;
+  racing: boolean;
 }
 
 export function RoomList({ onEnter }: { onEnter: (code: string, watch: boolean) => void }) {
@@ -40,7 +41,6 @@ function RoomRow({ room, onEnter }: { room: OpenRoom; onEnter: (code: string, wa
   const { settings: s } = room;
   // Si quien la organiza es el único amigo dentro, su nombre ya está en la fila.
   const others = room.friends.filter((name) => name !== room.host);
-  const full = room.people >= MAX_PLAYERS;
   const rules = [
     CATEGORY_NAMES[s.category] ?? s.category, DIFFICULTY_NAMES[s.difficulty], s.lang === "en" ? "Inglés" : "Español",
     s.mode !== "normal" && MODE_NAMES[s.mode], s.powers && "Poderes",
@@ -52,6 +52,7 @@ function RoomRow({ room, onEnter }: { room: OpenRoom; onEnter: (code: string, wa
           <b>{room.host}</b>
           {room.access === "password" && <span className="tag"><Lock size={11} weight="fill" /> contraseña</span>}
           {room.access === "friends" && <span className="tag"><Users size={11} weight="fill" /> amigos</span>}
+          {room.racing && <span className="tag">corriendo</span>}
           {others.length < room.friends.length && <span className="tag tag-friend">amistad</span>}
           {others.length > 0 && <span className="tag tag-friend">{others.join(", ")} {others.length > 1 ? "están" : "está"} aquí</span>}
         </p>
@@ -63,7 +64,7 @@ function RoomRow({ room, onEnter }: { room: OpenRoom; onEnter: (code: string, wa
       </span>
       {room.joinable
         ? <button className="btn btn-sm btn-primary" onClick={() => onEnter(room.code, false)}>Entrar</button>
-        : <span className="room-busy">{full && room.phase === "lobby" ? "Llena" : "Corriendo"}</span>}
+        : <span className="room-busy">Llena</span>}
       <button className="btn btn-sm btn-ghost" aria-label={`Mirar la sala de ${room.host}`} title="Mirar"
         onClick={() => onEnter(room.code, true)}><Eye size={15} /></button>
     </li>

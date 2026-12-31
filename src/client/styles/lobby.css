@@ -35,7 +35,8 @@
 .field .access-row .input { margin-bottom: 0; }
 .field .hint { margin: 7px 0 13px; }
 .access-help { margin: 0; }
-.password-prompt { margin-bottom: 16px; padding: 12px; border: 1px solid var(--sodium); background: var(--turf-lit); }
+.password-prompt, .go-back { margin-bottom: 16px; padding: 12px; border: 1px solid var(--sodium); background: var(--turf-lit); }
+.go-back p { margin: 0; }
 .password-prompt p { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
 
 .invite-banner {

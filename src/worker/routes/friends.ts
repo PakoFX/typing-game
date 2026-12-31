@@ -39,7 +39,7 @@ export async function listFriends(url: URL, env: Env, user: SessionUser) {
   return json({
     friends: accepted.map(({ username, busy }) => {
       const room = rooms.find((r) => r.friends.includes(username));
-      return { username, status: busy === null ? "offline" : busy ? "busy" : "online", room: room ? { code: room.code, access: room.access, joinable: room.joinable } : null };
+      return { username, status: busy === null ? "offline" : busy ? "busy" : "online", room: room ? { code: room.code, access: room.access, joinable: room.joinable, racing: room.racing } : null };
     }),
     incoming: results.filter((r) => !r.accepted && !r.mine).map((r) => r.username),
     outgoing: results.filter((r) => !r.accepted && r.mine).map((r) => r.username),

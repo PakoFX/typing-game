@@ -171,6 +171,8 @@ describe("conexión", () => {
     ana!.type(text.slice(0, 3), cds[0]!.epoch);
 
     await expireGrace();
+    expect(ana!.last("roundEnd")).toBeUndefined(); // la ronda sigue: Beto aún puede volver
+    ana!.type(text.slice(3), cds[0]!.epoch, 61_000);
     const end = await ana!.wait("roundEnd");
     expect(end).toMatchObject({ hasNextRound: false, walkover: 0 });
     // Beto había llegado primero y conserva sus puntos, pero la partida es de Ana.
@@ -230,7 +232,7 @@ describe("partida", () => {
     expect(await inside(code, (r) => r.slots[1]!.run!.status)).toBeNull();
   });
 
-  test("si el rival sale a media carrera, gana quien queda sin tener que terminar", async () => {
+  test("si el rival sale y no vuelve, al cerrar la ronda gana quien queda aunque no termine", async () => {
     const a = await createUser("Ana");
     const ana = await join(code, "Ana", { user: a });
     const beto = await join(code, "Beto");
@@ -238,6 +240,9 @@ describe("partida", () => {
     await ana.wait("countdown");
     await openGate(code);
     beto.send({ t: "leave" });
+    await until(() => ana.last("players")?.players[1]?.connected === false, "salida");
+    expect(ana.last("roundEnd")).toBeUndefined();
+    await inside(code, (r) => r.onTimer("hardCap"));
     const end = await ana.wait("roundEnd");
     expect(end).toMatchObject({ hasNextRound: false, walkover: 0 });
     expect(end.results.map((r) => [r.nickname, r.status, r.points])).toEqual([["Ana", "timeout", 25], ["Beto", "dnf", 0]]);

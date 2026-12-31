@@ -349,7 +349,11 @@ export function matchEndBatch(
     );
   }
   stmts.push(
-    db.prepare("UPDATE matches SET ended_at = ? WHERE id = ? AND ended_at IS NULL").bind(m.now, m.matchId),
+    db.prepare(`UPDATE matches SET ended_at = ?1,
+         -- Se puede entrar con la partida empezada: cuentan todos los que corrieron.
+         player_count = MAX(player_count, (SELECT COUNT(*) FROM match_results WHERE match_id = ?2))
+        WHERE id = ?2 AND ended_at IS NULL`,
+    ).bind(m.now, m.matchId),
   );
   return stmts;
 }

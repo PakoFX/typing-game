@@ -245,6 +245,12 @@ function Participants({ room }: { room: RoomModel }) {
             {!p.isGuest && !p.isBot && p !== me && me && !me.isGuest && (
               <AddFriendButton room={room.roomCode} ranked={room.ranked} slot={p.slot} nickname={p.nickname} />
             )}
+            {me?.isOwner && p !== me && !p.isBot && !room.ranked && (
+              <button className="btn btn-sm btn-ghost" aria-label={`Pasarle el mando a ${p.nickname}`} title="Pasarle el mando de la sala"
+                onClick={() => {
+                  if (confirm(`¿Pasarle el mando de la sala a ${p.nickname}? Decidirá las reglas y cuándo empezar.`)) room.send({ t: "handOver", slot: p.slot });
+                }}><Crown size={14} /></button>
+            )}
             {me?.isOwner && p !== me && !room.ranked && (
               <button className="btn btn-sm btn-ghost" aria-label={`Sacar a ${p.nickname}`} title="Sacar de la sala"
                 onClick={() => {

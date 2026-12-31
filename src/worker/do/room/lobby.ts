@@ -1,5 +1,6 @@
 import { MAX_LIVES, MAX_PLAYERS, SILK_COLORS } from "../../../shared/constants";
 import { DEFAULT_SETTINGS, type Device, type RoomSettings } from "../../../shared/protocol";
+import { CATEGORIES, MIX } from "../../../shared/phrase-key";
 import { DEFAULT_MOUNT, NO_HAT } from "../../../shared/stable";
 import type { RoomState, Slot } from "./types";
 
@@ -115,9 +116,7 @@ export function sanitizeSettings(s: RoomSettings): RoomSettings {
     totalRounds: [1, 3, 5].includes(s.totalRounds) ? s.totalRounds : 3,
     timeLimitSeconds: Math.max(0, Math.min(maxSeconds, Math.trunc(s.timeLimitSeconds) || 0)),
     lang: s.lang === "en" ? "en" : "es",
-    category: ["historia", "ciencia", "tecnologia", "geografia"].includes(s.category)
-      ? s.category
-      : "historia",
+    category: ([MIX, ...CATEGORIES] as string[]).includes(s.category) ? s.category : MIX,
     difficulty: ["facil", "normal", "dificil"].includes(s.difficulty) ? s.difficulty : "normal",
     mode: ["normal", "sudden_death", "vidas"].includes(s.mode) ? s.mode : "normal",
     lives: Math.max(0, Math.min(MAX_LIVES, Math.trunc(s.lives) || 0)),

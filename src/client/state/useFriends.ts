@@ -6,7 +6,7 @@ export interface Friend {
   username: string;
   /** `busy`: jugando en una sala. */
   status: "online" | "busy" | "offline";
-  room: { code: string; access: RoomAccess; joinable: boolean } | null;
+  room: { code: string; access: RoomAccess; joinable: boolean; racing: boolean } | null;
 }
 
 export interface FriendsData {

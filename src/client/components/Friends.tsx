@@ -10,7 +10,7 @@ const STATUS_ORDER = { online: 0, busy: 1, offline: 2 };
 export const byStatus = (a: Friend, b: Friend) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status];
 
 function Status({ friend: { status, room } }: { friend: Friend }) {
-  if (room) return <span className="tag tag-friend">{room.joinable ? "en una sala" : "corriendo"}</span>;
+  if (room) return <span className="tag tag-friend">{room.racing ? "corriendo" : "en una sala"}</span>;
   if (status === "offline") return <span className="muted">desconectado</span>;
   return <span className="tag tag-friend">{status === "busy" ? "jugando" : "en línea"}</span>;
 }

@@ -8,6 +8,7 @@ import { Boards } from "./screens/Boards";
 import { Home } from "./screens/Home";
 import { Ranked } from "./screens/Ranked";
 import { clearGhostParam, readEntryParams } from "./lib/links";
+import { rememberRoom } from "./lib/last-room";
 import type { SoloSource } from "./state/useSoloPhrase";
 import { takeAccountLink } from "./lib/account-link";
 import { AccountReturn } from "./screens/AccountReturn";
@@ -29,6 +30,11 @@ export function App() {
   useEffect(clearGhostParam, []);
   const [entry, setEntry] = useState<RoomEntry | null>(null);
   const [link, setLink] = useState(initialLink);
+  const enter = useCallback((next: RoomEntry) => {
+    // Para poder volver si se sale o se recarga la página. Mirar no ocupa lugar.
+    if (!next.watch && !next.daily && !next.ranked) rememberRoom({ code: next.roomCode, name: next.name });
+    setEntry(next);
+  }, []);
   const home = useCallback(() => setView("home"), []);
 
   const screen = link ? <AccountReturn link={link} onDone={() => setLink(null)} /> : entry ? (
@@ -53,10 +59,10 @@ export function App() {
       />
     ) : (
       <Home
-        onEnter={setEntry}
+        onEnter={enter}
         onNavigate={setView}
       />
     );
 
-  return <main className="app">{screen}<InviteBanner inRoom={entry !== null} onEnter={setEntry} /><SoundBar /><Watermark /></main>;
+  return <main className="app">{screen}<InviteBanner inRoom={entry !== null} onEnter={enter} /><SoundBar /><Watermark /></main>;
 }

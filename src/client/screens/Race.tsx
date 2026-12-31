@@ -1,3 +1,4 @@
+import { CATEGORY_NAMES } from "../lib/format";
 import { useMemo } from "react";
 import type { OfficialTyping, RoundView } from "../../shared/protocol";
 import { charsOf } from "../../shared/typing-rules";
@@ -42,7 +43,7 @@ export function Race({ room, round, official, onGiveUp, onLeave }: Props) {
       <header className="race-head">
         <div>
           <p className="eyebrow">Carrera {round.round} de {round.totalRounds}</p>
-          <h2>{room.settings.category}</h2>
+          <h2>{CATEGORY_NAMES[room.settings.category] ?? room.settings.category}</h2>
         </div>
         <div className="race-tools">
           <div className="live-wpm">

@@ -183,8 +183,10 @@ export class RaceRoom extends DurableObject<Env> {
       refusal = null;
     }
     if (refusal || watch || findSlot(this.slots, who)) return refusal;
-    if (this.room.phase !== "lobby" || this.starting) return "racing";
-    return this.slots.filter((s) => !s.gone && s.bot === null).length >= MAX_PLAYERS ? "full" : null;
+    const inLobby = this.room.phase === "lobby";
+    if ((this.room.ranked && !inLobby) || this.room.daily !== null) return "racing";
+    // En la sala se quita un bot para hacer lugar; en carrera ya no.
+    return this.slots.filter((s) => !s.gone && (s.bot === null || !inLobby)).length >= MAX_PLAYERS ? "full" : null;
   }
 
   /**
@@ -242,13 +244,16 @@ export class RaceRoom extends DurableObject<Env> {
       existing.left = false;
       return existing;
     }
-    if (this.room.phase !== "lobby" || this.starting) return null; // no se entra a mitad de partida
     const present = this.slots.filter((s) => !s.gone);
+    if (this.room.ranked && (this.room.phase !== "lobby" || this.starting)) return null;
     if (this.room.daily !== null && present.length > 0) return null;
-    // Una persona siempre tiene preferencia sobre un bot.
-    if (present.length >= MAX_PLAYERS) this.removeBot(present.findLast((s) => s.bot !== null)?.slot);
+    // Una persona siempre tiene preferencia sobre un bot, menos si ya está corriendo.
+    if (present.length >= MAX_PLAYERS && this.room.phase === "lobby") this.removeBot(present.findLast((s) => s.bot !== null)?.slot);
     const slot = createSlot(this.slots, who, nickname);
-    if (slot) this.slots.push(slot);
+    if (!slot) return null;
+    this.slots.push(slot);
+    // Con la ronda en marcha sale desde el principio y con el reloj ya corriendo: remontar es cosa suya.
+    if (this.room.phase === "countdown" || this.room.phase === "running") slot.run = newRun(this.typingConfig());
     return slot;
   }
 
@@ -335,7 +340,7 @@ export class RaceRoom extends DurableObject<Env> {
   /** Cambios que solo valen antes de empezar. */
   private async handleLobby(
     slot: Slot,
-    msg: Extract<ClientMessage, { t: "setName" | "setColor" | "setTint" | "ready" | "settings" | "addBot" | "removeBot" | "access" | "kick" }>,
+    msg: Extract<ClientMessage, { t: "setName" | "setColor" | "setTint" | "ready" | "settings" | "addBot" | "removeBot" | "access" | "kick" | "handOver" }>,
   ) {
     if (this.room.phase !== "lobby" || this.starting) return;
 
@@ -347,8 +352,9 @@ export class RaceRoom extends DurableObject<Env> {
       return;
     }
 
-    if (msg.t === "access" || msg.t === "kick") {
+    if (msg.t === "access" || msg.t === "kick" || msg.t === "handOver") {
       if (!slot.isOwner || this.room.ranked || this.room.daily !== null) return;
+      if (msg.t === "handOver") return this.handOver(slot, msg.slot);
       return msg.t === "access" ? this.setAccess(slot, msg.access, msg.password) : this.kick(slot, msg.slot);
     }
 
@@ -404,6 +410,16 @@ export class RaceRoom extends DurableObject<Env> {
     slot.gone = true;
     this.sockets.closeSlot(slot, CLOSE_KICKED, "El anfitrión te sacó de la sala.");
     await this.save();
+    this.broadcastPlayers();
+  }
+
+  /** Solo a alguien presente: si se le diera a quien se fue, la sala quedaría sin nadie que la empiece. */
+  private async handOver(owner: Slot, target: number) {
+    const slot = this.slots.find((s) => s.slot === target && !s.gone);
+    if (!slot || slot === owner || slot.bot !== null || !slot.connected || slot.left) return;
+    owner.isOwner = false;
+    slot.isOwner = true;
+    await this.save(); // y si la sala era «solo amigos» y la hereda un invitado, queda con código
     this.broadcastPlayers();
   }
 
@@ -698,7 +714,8 @@ export class RaceRoom extends DurableObject<Env> {
     const { phase } = this.room;
     const survivor = soleSurvivor(this.room, this.slots);
     if (phase === "countdown" || phase === "running") {
-      if (survivor || isRoundOver(this.slots)) await this.closeRound();
+      // En ranked se gana ahí mismo; en las demás la ronda sigue, por si quien se fue vuelve.
+      if ((survivor && this.room.ranked) || isRoundOver(this.slots)) await this.closeRound();
     } else if (phase === "intermission" && survivor) {
       await this.endByWalkover(survivor);
     }

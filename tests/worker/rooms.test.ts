@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "vitest";
-import { createUser, env, inside, join, one, ORIGIN, tryJoin, until, worker } from "./helpers";
+import { createUser, env, inside, join, one, openGate, ORIGIN, tryJoin, until, worker } from "./helpers";
 
 let n = 0;
 let code = "";
@@ -50,7 +50,8 @@ describe("la lista de salas", () => {
     const beto = await join(code, "Beto");
     await listed("dos personas y un bot", (r) => r[0]?.people === 2 && r[0].bots === 1);
     ana.send({ t: "start" });
-    await listed("corriendo", (r) => r[0]?.joinable === false);
+    await listed("corriendo", (r) => (r[0] as Listed & { racing: boolean })?.racing === true);
+    expect((await list())[0]!.joinable).toBe(true);
 
     beto.ws.close();
     ana.ws.close();
@@ -322,13 +323,83 @@ test("a quien se saca no puede volver, y solo saca quien manda", async () => {
   expect((await tryJoin(code, "Beto", { user: id, watch: true })).status).toBe(403);
 });
 
-test("entrar avisa si no existe, si ya corren o si está llena", async () => {
+test("entrar avisa si no existe o si está llena; en carrera los bots ya no ceden su lugar", async () => {
   expect(await enter({})).toBe("not_found");
   const ana = await join(code, "Ana");
-  for (const name of ["B", "C", "D", "E", "F"]) await join(code, name);
-  expect(await enter({})).toBe("full");
-  expect(await enter({ watch: true })).toBe("ok");
+  for (let i = 0; i < 5; i++) ana.send({ t: "addBot", level: "facil" });
+  await until(() => ana.last("players")?.players.length === 6, "bots");
+  expect(await enter({})).toBe("ok");
   ana.send({ t: "start" });
   await ana.wait("countdown");
-  expect(await enter({})).toBe("racing");
+  expect(await enter({})).toBe("full");
+  expect(await enter({ watch: true })).toBe("ok");
+  expect((await tryJoin(code, "Beto")).status).toBe(409);
+});
+
+describe("entrar con la carrera empezada", () => {
+  test("alguien nuevo corre desde el principio, cuenta en la ronda y en la siguiente", async () => {
+    const ana = await join(code, "Ana");
+    await join(code, "Beto");
+    ana.send({ t: "start" });
+    const cd = await ana.wait("countdown");
+    await openGate(code);
+    ana.type(cd.text.slice(0, 8), cd.epoch);
+    await until(() => ana.last("tick")?.players[0]?.index === 8, "avance de Ana");
+
+    const id = await createUser("CaroTarde");
+    expect(await enter({})).toBe("ok");
+    const caro = await join(code, "Caro", { user: id });
+    const race = caro.last("welcome")!.race!;
+    expect(race).toMatchObject({ text: cd.text, startAt: await inside(code, (r) => r.room.roundStartAt!), typing: { index: 0, done: false } });
+    await until(() => ana.last("players")?.players.length === 3, "Ana la ve");
+    caro.type(cd.text, race.epoch);
+    await until(() => caro.last("finished") !== undefined, "Caro llega primero");
+    await inside(code, (r) => r.onTimer("hardCap"));
+    const end = await ana.wait("roundEnd");
+    expect(end.results[0]).toMatchObject({ slot: 2, status: "finished", points: 25 });
+    expect(end.standings).toHaveLength(3);
+
+    // Entre rondas también se entra, y corre la que sigue.
+    const dani = await join(code, "Dani");
+    expect(dani.last("welcome")!.phase).toBe("intermission");
+    const from = dani.inbox.length;
+    ana.send({ t: "start" });
+    await dani.wait("countdown", from);
+    expect(await inside(code, (r) => r.slots.every((s) => s.run !== null))).toBe(true);
+  });
+
+  test("quien se salió vuelve a su lugar y sigue en la misma ronda donde iba", async () => {
+    const id = await createUser("BetoVuelve");
+    const ana = await join(code, "Ana");
+    const beto = await join(code, "Beto", { user: id });
+    ana.send({ t: "start" });
+    const cd = await beto.wait("countdown");
+    await openGate(code);
+    beto.type(cd.text.slice(0, 5), cd.epoch);
+    await until(() => ana.last("tick")?.players[1]?.index === 5, "avance de Beto");
+    beto.send({ t: "leave" });
+    await until(() => ana.last("players")?.players[1]?.connected === false, "salida");
+
+    const back = await join(code, "Beto", { user: id });
+    expect(back.last("welcome")).toMatchObject({ you: { slot: 1 }, race: { round: 1, typing: { index: 5, done: false } } });
+    back.type(cd.text.slice(5, 7), back.last("welcome")!.race!.epoch, 61_000);
+    await until(() => ana.last("tick")?.players[1]?.index === 7, "sigue avanzando");
+  });
+});
+
+test("pasar el mando: solo quien manda, y solo a una persona presente", async () => {
+  const ana = await join(code, "Ana");
+  const beto = await join(code, "Beto");
+  ana.send({ t: "addBot", level: "facil" });
+  await until(() => ana.last("players")?.players.length === 3, "bot");
+  beto.send({ t: "handOver", slot: 1 });
+  ana.send({ t: "handOver", slot: 2 }); // un bot
+  ana.send({ t: "handOver", slot: 9 });
+  ana.send({ t: "handOver", slot: 1 });
+  await until(() => beto.last("players")?.players[1]?.isOwner === true, "Beto manda");
+  expect(beto.last("players")!.players.map((p) => p.isOwner)).toEqual([false, true, false]);
+  expect(await setAccess(beto, "public")).toBe("public");
+  ana.send({ t: "kick", slot: 1 });
+  await new Promise((r) => setTimeout(r, 60));
+  expect(beto.closed).toBeFalsy();
 });

@@ -10,6 +10,7 @@ import { Retry } from "../components/Retry";
 import { Credits } from "../components/Credits";
 import { Flag, HorseIcon, Lock, Trophy, Warning } from "../components/icons";
 import { ACCESS_HELP, lastAccess, rememberAccess } from "../lib/access";
+import { forgetRoom, lastRoom } from "../lib/last-room";
 import { ApiError, fetcher, post } from "../lib/api";
 import type { Me } from "../lib/me";
 import { clearEntryParams, readEntryParams, rememberReferrer } from "../lib/links";
@@ -111,6 +112,16 @@ function RoomEntryForm({ me, nickname, setNickname, entrance, onEnter }: {
         <span className="of">{me?.user ? me.user.username : "invitado"}</span>
       </div>
 
+      {entrance.back && !entrance.asking && (
+        <div className="go-back">
+          <p>Estabas en la sala <b>{entrance.back.code}</b>. Si siguen corriendo, continúas donde ibas.</p>
+          <div className="row">
+            <button className="btn btn-primary" onClick={() => void entrance.enter(entrance.back!.code, false, undefined, entrance.back!.name || undefined)}>Volver a la sala</button>
+            <button className="btn btn-ghost" onClick={entrance.forget}>Quitar aviso</button>
+          </div>
+        </div>
+      )}
+
       {entrance.asking && <PasswordPrompt key={entrance.asking.code} entrance={entrance} />}
 
       <label className="field">
@@ -178,6 +189,7 @@ type Entrance = ReturnType<typeof useEntrance>;
 function useEntrance(displayName: string, onEnter: (entry: RoomEntry) => void) {
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState<{ code: string; watch: boolean } | null>(null);
+  const [back, setBack] = useState(lastRoom);
   const busy = useRef(false);
 
   function warn(message: string) {
@@ -189,17 +201,21 @@ function useEntrance(displayName: string, onEnter: (entry: RoomEntry) => void) {
     if (!displayName) warn("Ponte un nombre antes de salir a la pista.");
     return displayName;
   }
-  async function enter(rawCode: string, watch: boolean, password?: string) {
+  async function enter(rawCode: string, watch: boolean, password?: string, name = displayName) {
     if (busy.current) return;
     setError(null);
-    if (!watch && !nameOrWarn()) return;
+    if (!watch && !name && !nameOrWarn()) return;
     const code = rawCode.trim().toUpperCase();
     if (!/^[A-Z0-9]{6}$/.test(code)) return warn("El código de sala son 6 caracteres.");
     busy.current = true;
     try {
       await post("/api/rooms/enter", { room: code, watch, password });
-      onEnter({ roomCode: code, name: displayName, create: false, watch });
+      onEnter({ roomCode: code, name, create: false, watch });
     } catch (err) {
+      if (err instanceof ApiError && (err.reason === "not_found" || err.reason === "kicked") && lastRoom()?.code === code) {
+        forgetRoom();
+        setBack(null);
+      }
       void mutate("/api/rooms"); // lo que decía la lista ya no era cierto
       if (err instanceof ApiError && err.reason === "password_required") setAsking({ code, watch });
       else {
@@ -211,5 +227,5 @@ function useEntrance(displayName: string, onEnter: (entry: RoomEntry) => void) {
       busy.current = false;
     }
   }
-  return { error, asking, warn, nameOrWarn, enter, cancel: () => { setAsking(null); setError(null); } };
+  return { back, forget: () => { forgetRoom(); setBack(null); }, error, asking, warn, nameOrWarn, enter, cancel: () => { setAsking(null); setError(null); } };
 }

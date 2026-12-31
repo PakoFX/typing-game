@@ -1,5 +1,6 @@
 import type { FinishStatus } from "./scoring";
 import { MAX_PLAYERS } from "./constants";
+import { MIX } from "./phrase-key";
 import type { RunState, TypingMode, TypingState } from "./typing-rules";
 
 /**
@@ -66,7 +67,7 @@ export const DEFAULT_SETTINGS: RoomSettings = {
   totalRounds: 3,
   timeLimitSeconds: 0,
   lang: "es",
-  category: "historia",
+  category: MIX,
   difficulty: "normal",
   mode: "normal",
   lives: 0,
@@ -132,6 +133,8 @@ export type ClientMessage =
   | { t: "access"; access: RoomAccess; password?: string }
   /** Saca a una persona de la sala; ya no puede volver a entrar. */
   | { t: "kick"; slot: number }
+  /** Quien organiza le pasa el mando a otra persona. */
+  | { t: "handOver"; slot: number }
   /** Al terminar la partida, el anfitrión empieza otra con la misma gente. */
   | { t: "rematch" }
   /** Al terminar la partida, cualquier jugador lleva a todos de vuelta a la sala. */
@@ -323,7 +326,8 @@ export function parseClientMessage(raw: unknown): ClientMessage | null {
       return Number.isSafeInteger(data.slot) ? { t: "removeBot", slot: data.slot as number } : null;
 
     case "kick":
-      return Number.isSafeInteger(data.slot) ? { t: "kick", slot: data.slot as number } : null;
+    case "handOver":
+      return Number.isSafeInteger(data.slot) ? { t: data.t, slot: data.slot as number } : null;
 
     case "access": {
       if (!ROOM_ACCESS.includes(data.access as RoomAccess)) return null;

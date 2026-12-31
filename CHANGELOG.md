@@ -2,6 +2,14 @@
 
 La versión vigente aparece al pie de la página y sale de `package.json`. El primer número cambia con una reescritura, el segundo con funciones nuevas y el tercero con correcciones.
 
+## 1.12.0
+
+- Doce categorías más: Deportes, Animales, Comida, Música, Cine y Series, Videojuegos, Libros, Arte, Mitos y Leyendas, Cuerpo y Salud, Refranes y Dichos y Trabalenguas, con 768 frases en español e inglés.
+- «Mezcla de todo» saca un tema distinto al azar en cada ronda. Es la opción inicial de las salas y la de ranked.
+- Quien organiza puede pasarle el mando de la sala a otra persona.
+- Se puede entrar con la carrera ya empezada: sales desde el principio y a remontar. En ranked no.
+- Si te sales o se recarga la página, la portada ofrece volver a la sala y sigues la ronda donde ibas. Entre dos, la ronda ya no se corta cuando alguien se sale.
+
 ## 1.11.0
 
 - La lista de amigos dice quién está en línea, jugando o desconectado.

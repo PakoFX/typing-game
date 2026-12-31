@@ -37,7 +37,9 @@ export async function visibleRooms(env: Env, userId: string | null, now = Date.n
     ...r,
     settings: JSON.parse(r.settings) as Pick<RoomSettings, "lang" | "category" | "difficulty" | "mode" | "powers">,
     friends: JSON.parse(r.friends ?? "[]") as string[],
-    joinable: r.phase === "lobby" && r.people < MAX_PLAYERS,
+    // En la sala un bot cede su lugar; en carrera no.
+    joinable: r.people + (r.phase === "lobby" ? 0 : r.bots) < MAX_PLAYERS,
+    racing: r.phase !== "lobby",
   }));
 }
 
@@ -52,7 +54,7 @@ const REFUSALS: Record<EnterRefusal, [number, string]> = {
   wrong_password: [403, "Contraseña incorrecta."],
   friends_only: [403, "Solo pueden entrar los amigos del anfitrión."],
   kicked: [403, "El anfitrión te sacó de esta sala."],
-  racing: [409, "Ya están corriendo. Puedes mirar o esperar a que terminen."],
+  racing: [409, "Esa carrera ya empezó y no admite a nadie más."],
   full: [409, "La sala está llena."],
 };
 

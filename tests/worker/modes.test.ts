@@ -4,6 +4,7 @@ import { BOT_ACCURACY, POWER_COST, type BotLevel } from "../../src/shared/protoc
 import { computeAccuracy } from "../../src/shared/wpm";
 import { dailyPhrase, mexicoDay } from "../../src/worker/lib/daily";
 import { planMistakes, planRun } from "../../src/worker/do/room/bots";
+import { CATEGORIES } from "../../src/shared/phrase-key";
 import { pickPhrase } from "../../src/worker/do/room/phrases";
 import { createUser, env, inside, join, one, openGate, ORIGIN, tryJoin, until, worker } from "./helpers";
 
@@ -182,12 +183,32 @@ describe("revancha", () => {
   });
 });
 
+describe("categorías", () => {
+  test("todas tienen frases en los dos idiomas y en cada dificultad", async () => {
+    const { results } = await env.DB.prepare(
+      "SELECT lang, topic, difficulty, COUNT(*) AS n FROM phrases WHERE active = 1 GROUP BY 1, 2, 3",
+    ).all<{ topic: string; n: number }>();
+    expect(results).toHaveLength(CATEGORIES.length * 2 * 3);
+    expect(new Set(results.map((r) => r.topic))).toEqual(new Set(CATEGORIES));
+    expect(Math.min(...results.map((r) => r.n))).toBeGreaterThanOrEqual(8);
+  });
+
+  test("la mezcla saca frases de varios temas", async () => {
+    const topics = new Set<string>();
+    for (let i = 0; i < 40; i++) {
+      const phrase = await pickPhrase(env.DB, { lang: "es", category: "mezcla", difficulty: "facil" });
+      topics.add((await one<{ topic: string }>("SELECT topic FROM phrases WHERE id = ?", phrase!.id))!.topic);
+    }
+    expect(topics.size).toBeGreaterThan(5);
+  });
+});
+
 describe("frases sin repetir", () => {
   const settings = { lang: "es", category: "tecnologia", difficulty: "normal" } as const;
 
   test("salen todas antes de repetir, y luego vuelve la más antigua", async () => {
     const { n } = (await one<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM phrases WHERE lang = 'es' AND category = 'tecnologia' AND difficulty = 'normal' AND active = 1",
+      "SELECT COUNT(*) AS n FROM phrases WHERE lang = 'es' AND topic = 'tecnologia' AND difficulty = 'normal' AND active = 1",
     ))!;
     const recent: string[] = [];
     for (let i = 0; i < n * 2; i++) recent.push((await pickPhrase(env.DB, settings, recent))!.id);
@@ -213,8 +234,8 @@ describe("frases sin repetir", () => {
   test("una cuenta no repite en otra sala lo que ya corrió", async () => {
     const id = await createUser("Lectora");
     // Solo dos frases disponibles: por azar, repetir sería lo normal.
-    await env.DB.prepare(`UPDATE phrases SET active = 0 WHERE lang = 'en' AND category = 'ciencia' AND difficulty = 'facil'
-      AND id NOT IN (SELECT id FROM phrases WHERE lang = 'en' AND category = 'ciencia' AND difficulty = 'facil' LIMIT 2)`).run();
+    await env.DB.prepare(`UPDATE phrases SET active = 0 WHERE lang = 'en' AND topic = 'ciencia' AND difficulty = 'facil'
+      AND id NOT IN (SELECT id FROM phrases WHERE lang = 'en' AND topic = 'ciencia' AND difficulty = 'facil' LIMIT 2)`).run();
     const seen: string[] = [];
     for (const room of [`${code.slice(0, 5)}X`, `${code.slice(0, 5)}Y`, `${code.slice(0, 5)}Z`]) {
       const ana = await join(room, "Ana", { user: id });
@@ -557,7 +578,7 @@ describe("correcciones de la revisión", () => {
 
     const ana = await join(code, "Ana", { daily: true });
     const cd = await ana.wait("countdown");
-    const phrase = await one("SELECT category, difficulty FROM phrases WHERE id = ?", cd.phraseId);
+    const phrase = await one("SELECT topic AS category, difficulty FROM phrases WHERE id = ?", cd.phraseId);
     expect(cd.settings).toMatchObject(phrase!);
   });
 });

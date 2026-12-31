@@ -32,7 +32,7 @@ export async function dailyPhrase(db: D1Database, day = mexicoDay()): Promise<Da
        ON CONFLICT(day) DO NOTHING`,
     ).bind(day, `-${NO_REPEAT_DAYS} days`),
     db.prepare(
-      `SELECT d.day, p.id, p.text, p.category, p.difficulty FROM daily_challenges d
+      `SELECT d.day, p.id, p.text, p.topic AS category, p.difficulty FROM daily_challenges d
          JOIN phrases p ON p.id = d.phrase_id WHERE d.day = ?`,
     ).bind(day),
   ]);

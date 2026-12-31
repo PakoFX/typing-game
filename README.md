@@ -33,11 +33,12 @@
 
 **Reglas de la carrera**
 
-- Quien organiza la sala elige rondas (1, 3 o 5), idioma, categoría, dificultad, límite de tiempo y variante: normal, muerte súbita o por vidas (de 1 a 10).
+- Quien organiza la sala elige rondas (1, 3 o 5), idioma, categoría (16 o una mezcla), dificultad, límite de tiempo y variante: normal, muerte súbita o por vidas (de 1 a 10).
 - Tres errores en la misma palabra provocan un tropiezo: un segundo sin poder teclear.
 - Cada ronda reparte 25, 18, 15, 12, 10 y 8 puntos según el orden de llegada. Quien no termina no suma.
 - En las salas, menos en ranked, se pueden activar los poderes: cada palabra sin error da un punto; el lodo y el escudo cuestan 4, y el lodo para todos, 7. El lodo frena a un rival y el escudo lo detiene. Ninguno adelanta posiciones, y antes de la primera carrera se explica cómo se usan.
-- Quien pierde la conexión puede volver a la misma carrera mientras siga. No se le espera para terminarla, y si se van todos los rivales gana quien queda.
+- Se puede entrar con la carrera empezada, menos en ranked: se sale desde el principio y sin tiempo extra.
+- Quien pierde la conexión o se sale puede volver a la misma carrera mientras siga, con su avance. No se le espera para terminarla. Si se van todos los rivales gana quien queda: en ranked al momento, en las demás salas al cerrar la ronda.
 - Al terminar, quien organiza puede pedir la revancha, y cualquier jugador puede llevar a todos de vuelta a la sala.
 - Quien pierde la conexión tiene 15 segundos para volver a la carrera con su avance.
 
