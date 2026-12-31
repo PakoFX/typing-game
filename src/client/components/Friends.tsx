@@ -1,18 +1,22 @@
 import { useState } from "react";
 import useSWR from "swr";
-import type { FriendTie, RoomAccess } from "../../shared/protocol";
+import type { FriendTie } from "../../shared/protocol";
 import { fetcher, post } from "../lib/api";
+import { type Friend, useFriends } from "../state/useFriends";
 import { UserPlus, Users, X } from "./icons";
 import { Retry } from "./Retry";
 
-interface FriendsData {
-  friends: { username: string; room: { code: string; access: RoomAccess; joinable: boolean } | null }[];
-  incoming: string[];
-  outgoing: string[];
+const STATUS_ORDER = { online: 0, busy: 1, offline: 2 };
+export const byStatus = (a: Friend, b: Friend) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status];
+
+function Status({ friend: { status, room } }: { friend: Friend }) {
+  if (room) return <span className="tag tag-friend">{room.joinable ? "en una sala" : "corriendo"}</span>;
+  if (status === "offline") return <span className="muted">desconectado</span>;
+  return <span className="tag tag-friend">{status === "busy" ? "jugando" : "en línea"}</span>;
 }
 
 export function Friends({ onEnter }: { onEnter: (code: string, watch: boolean) => void }) {
-  const { data, error, mutate } = useSWR<FriendsData>("/api/friends", fetcher, { refreshInterval: 15_000 });
+  const { data, error, mutate } = useFriends();
   const [name, setName] = useState("");
   const [notice, setNotice] = useState<{ text: string; bad: boolean } | null>(null);
 
@@ -57,10 +61,9 @@ export function Friends({ onEnter }: { onEnter: (code: string, watch: boolean) =
               <button className="btn btn-sm btn-ghost" onClick={() => void remove(username)}>Rechazar</button>
             </li>
           ))}
-          {data.friends.map(({ username, room }) => (
+          {[...data.friends].sort(byStatus).map(({ username, room, ...rest }) => (
             <li key={username}>
-              <p className="room-info"><b>{username}</b> {room && (
-                <span className="tag tag-friend">{room.joinable ? "en una sala" : "corriendo"}</span>)}</p>
+              <p className="room-info"><b>{username}</b> <Status friend={{ username, room, ...rest }} /></p>
               {room && <button className={`btn btn-sm${room.joinable ? " btn-primary" : ""}`}
                 onClick={() => onEnter(room.code, !room.joinable)}>{room.joinable ? "Unirme" : "Mirar"}</button>}
               <button className="btn btn-sm btn-ghost" aria-label={`Quitar a ${username}`} title="Quitar"
@@ -108,5 +111,45 @@ export function AddFriendButton({ room, ranked, slot, nickname }: {
           setFailure((err as Error).message);
         }
       }}><UserPlus size={15} />{tie === "incoming" && " Aceptar"}</button>
+  );
+}
+
+/** En la sala: avisar a un amigo para que entre con un toque. */
+export function InviteFriends({ room }: { room: string }) {
+  const { data } = useFriends();
+  const { data: inside } = useSWR<{ here: string[] }>(`/api/friends/room?room=${room}`, fetcher, { refreshInterval: 5000 });
+  const [sent, setSent] = useState<Record<string, string>>({});
+  const friends = data?.friends.filter((f) => !inside?.here.includes(f.username)).sort(byStatus);
+
+  async function invite(username: string) {
+    let note = "Invitación enviada";
+    try {
+      await post("/api/friends/invite", { username, room });
+    } catch (err) {
+      note = (err as Error).message;
+    }
+    setSent((now) => ({ ...now, [username]: note }));
+    // Pasado un rato se puede volver a avisar.
+    setTimeout(() => setSent(({ [username]: _, ...rest }) => rest), 30_000);
+  }
+
+  return (
+    <section className="panel">
+      <div className="panel-head"><h3><Users size={16} weight="fill" /> Invitar amigos</h3></div>
+      {!friends ? <p role="status">Buscando a tus amigos…</p> : friends.length === 0 ? (
+        <p className="muted">{data!.friends.length ? "Todos tus amigos están aquí." : "Todavía no tienes amigos. Agrega a alguien con el botón junto a su nombre."}</p>
+      ) : (
+        <ul className="room-list">
+          {friends.map((friend) => (
+            <li key={friend.username}>
+              <p className="room-info"><b>{friend.username}</b> <Status friend={friend} /></p>
+              {sent[friend.username] ? <span className="muted friend-result" role="status">{sent[friend.username]}</span> : friend.status !== "offline" && (
+                <button className="btn btn-sm btn-primary" onClick={() => void invite(friend.username)}>Invitar</button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }

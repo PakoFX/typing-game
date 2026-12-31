@@ -32,6 +32,7 @@ export function emptyRoom(now: number): RoomState {
     password: null,
     unlocked: [],
     kicked: [],
+    invited: [],
   };
 }
 

@@ -38,6 +38,17 @@
 .password-prompt { margin-bottom: 16px; padding: 12px; border: 1px solid var(--sodium); background: var(--turf-lit); }
 .password-prompt p { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
 
+.invite-banner {
+  position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 30;
+  width: min(440px, calc(100vw - 24px)); padding: 12px 14px;
+  background: var(--turf-lit); border: 2px solid var(--sodium); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+.invite-banner p { display: flex; align-items: center; gap: 8px; margin: 0; }
+.invite-banner form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.invite-banner form .input { flex: 1 0 100%; }
+.invite-banner form .btn { flex: 1; }
+.invite-banner .error { margin-top: 8px; }
+
 /* --------------------------------------------------------------- lobby */
 
 .lobby-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 18px; }

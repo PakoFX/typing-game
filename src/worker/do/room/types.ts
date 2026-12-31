@@ -91,6 +91,8 @@ export interface RoomState {
   /** Quiénes ya dieron la contraseña, y a quiénes se sacó (ver `keyOf`). */
   unlocked: string[];
   kicked: string[];
+  /** A quienes invitó quien manda: pasan sin contraseña ni ser sus amigos, hasta que cambie el acceso. */
+  invited: string[];
   /** Cuándo se cierra la ronda en curso, desde que llega la primera persona. */
   closesAt?: number | null;
   lastRound: RoundEndView | null;

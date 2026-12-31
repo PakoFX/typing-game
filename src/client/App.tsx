@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Watermark } from "./components/Credits";
+import { InviteBanner } from "./components/InviteBanner";
 import { SoundBar } from "./components/SoundBar";
 import { RoomSession } from "./RoomSession";
 import { Profile } from "./screens/Profile";
@@ -57,5 +58,5 @@ export function App() {
       />
     );
 
-  return <main className="app">{screen}<SoundBar /><Watermark /></main>;
+  return <main className="app">{screen}<InviteBanner inRoom={entry !== null} onEnter={setEntry} /><SoundBar /><Watermark /></main>;
 }

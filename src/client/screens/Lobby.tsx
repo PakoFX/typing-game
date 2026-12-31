@@ -2,7 +2,7 @@ import { BOT_WPM, type BotLevel, type RoomSettings } from "../../shared/protocol
 import { LIVES_BY_DIFFICULTY, MAX_LIVES, MAX_PLAYERS, SILK_COLORS } from "../../shared/constants";
 import { useEffect, useRef, useState } from "react";
 import { RoomAccessPanel } from "../components/AccessPicker";
-import { AddFriendButton } from "../components/Friends";
+import { AddFriendButton, InviteFriends } from "../components/Friends";
 import { Chat } from "../components/Chat";
 import { Credits } from "../components/Credits";
 import {
@@ -47,6 +47,7 @@ export function Lobby({ room, onLeave }: { room: RoomModel; onLeave: () => void 
 
       <Participants room={room} />
 
+      {!room.ranked && me && !me.isGuest && <InviteFriends room={room.roomCode} />}
       {!room.ranked && <RoomAccessPanel room={room} isOwner={isOwner} hasAccount={!!me && !me.isGuest} />}
       {!room.ranked && <RoomRules room={room} isOwner={isOwner} />}
 

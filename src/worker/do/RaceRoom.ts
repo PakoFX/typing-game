@@ -158,6 +158,7 @@ export class RaceRoom extends DurableObject<Env> {
   private async refusalFor(who: Identity): Promise<EnterRefusal | null> {
     if (findSlot(this.slots, who)) return null;
     if (this.room.kicked.includes(keyOf(who))) return "kicked";
+    if (this.room.invited.includes(keyOf(who))) return null;
     if (this.room.access === "password") {
       return this.room.unlocked.includes(keyOf(who)) ? null : "password_required";
     }
@@ -184,6 +185,26 @@ export class RaceRoom extends DurableObject<Env> {
     if (refusal || watch || findSlot(this.slots, who)) return refusal;
     if (this.room.phase !== "lobby" || this.starting) return "racing";
     return this.slots.filter((s) => !s.gone && s.bot === null).length >= MAX_PLAYERS ? "full" : null;
+  }
+
+  /**
+   * Antes de avisar a un amigo. La invitación de quien manda le abre la puerta;
+   * la de los demás solo avisa, y valen las reglas de la sala.
+   */
+  async invite(asker: string, guest: string): Promise<"not_here" | "inside" | "kicked" | "friends_only" | null> {
+    const from = this.slots.find((s) => s.userId === asker && !s.gone && !s.left);
+    if (!from || this.room.ranked || this.room.daily !== null) return "not_here";
+    const who = { userId: guest, guestId: null };
+    if (this.slots.some((s) => s.userId === guest && !s.gone && s.connected)) return "inside";
+    if (!from.isOwner) {
+      const refusal = await this.refusalFor(who);
+      return refusal === "kicked" || refusal === "friends_only" ? refusal : null;
+    }
+    const key = keyOf(who);
+    this.room.kicked = this.room.kicked.filter((k) => k !== key);
+    this.room.invited = [...this.room.invited.filter((k) => k !== key).slice(-199), key];
+    await this.save();
+    return null;
   }
 
   /** La cuenta de quien ocupa un lugar, solo para quien también está en la sala. */
@@ -365,6 +386,7 @@ export class RaceRoom extends DurableObject<Env> {
       if (!this.room.password) return;
     }
     this.room.access = access;
+    this.room.invited = [];
     await this.save();
     this.broadcastSettings();
   }

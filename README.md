@@ -44,7 +44,7 @@
 **Cuentas y clasificaciones**
 
 - Entrada con usuario y contraseña o con Google. El correo es opcional, permite recuperar la cuenta y no se muestra a nadie.
-- Amigos por usuario o desde la sala; se ve en qué sala están para unirse.
+- Amigos por usuario o desde la sala; se ve quién está en línea y en qué sala, y se les invita desde la tuya.
 - Cualquier cuenta se puede borrar desde su ficha.
 - Perfil con historial, promedio de palabras por minuto, precisión, victorias y podios.
 - Tablas de mejor marca, del día, de victorias y de ranked. Solo entran tiempos medidos por el servidor; los del contrarreloj son privados.

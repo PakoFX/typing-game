@@ -2,6 +2,11 @@
 
 La versión vigente aparece al pie de la página y sale de `package.json`. El primer número cambia con una reescritura, el segundo con funciones nuevas y el tercero con correcciones.
 
+## 1.11.0
+
+- La lista de amigos dice quién está en línea, jugando o desconectado.
+- «Invitar amigos» dentro de la sala: a tu amigo le llega un aviso y entra con un toque. Si invita quien organiza, entra sin contraseña.
+
 ## 1.10.1
 
 - En la sala, junto a cada persona se ve si ya son amigos, si tu solicitud sigue pendiente o si puedes aceptar la suya.

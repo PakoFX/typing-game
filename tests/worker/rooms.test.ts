@@ -160,9 +160,9 @@ describe("amigos", () => {
     expect(await friends(beto.cookie)).toMatchObject({ friends: [], incoming: ["AnaAmiga"] });
 
     expect(await add({ username: "AnaAmiga" }, beto.cookie)).toMatchObject({ friends: true });
-    expect((await friends(ana.cookie)).friends).toEqual([{ username: "BetoAmigo", room: null }]);
+    expect((await friends(ana.cookie)).friends).toEqual([{ username: "BetoAmigo", status: "online", room: null }]);
     await call("POST", "/api/friends/remove", { username: "BetoAmigo" }, ana.cookie);
-    expect(await friends(beto.cookie)).toEqual({ friends: [], incoming: [], outgoing: [] });
+    expect(await friends(beto.cookie)).toEqual({ friends: [], incoming: [], outgoing: [], invites: [] });
   });
 
   test("«solo amigos»: la ven y entran ellos, y nadie más", async () => {
@@ -208,17 +208,95 @@ describe("amigos", () => {
     await join(code, "Apodo", { user: beto.id });
     await join(code, "Invitada");
     const ties = async (cookie: string) =>
-      (await call("GET", `/api/friends/room?room=${code}`, undefined, cookie)).json<{ ties: object }>();
-    expect(await ties(ana.cookie)).toEqual({ ties: {} });
+      (await call("GET", `/api/friends/room?room=${code}`, undefined, cookie)).json<{ ties: object; here: string[] }>();
+    expect(await ties(ana.cookie)).toEqual({ ties: {}, here: [] });
     await add({ room: code, slot: 1 }, ana.cookie);
-    expect(await ties(ana.cookie)).toEqual({ ties: { 1: "outgoing" } });
-    expect(await ties(beto.cookie)).toEqual({ ties: { 0: "incoming" } });
+    expect(await ties(ana.cookie)).toEqual({ ties: { 1: "outgoing" }, here: [] });
+    expect(await ties(beto.cookie)).toEqual({ ties: { 0: "incoming" }, here: [] });
     await add({ room: code, slot: 0 }, beto.cookie);
-    expect(await ties(ana.cookie)).toEqual({ ties: { 1: "friends" } });
+    expect(await ties(ana.cookie)).toEqual({ ties: { 1: "friends" }, here: ["BetoLazo"] });
     // Quien no está en la sala no se entera de quién hay, aunque tenga amistad con alguien de ella.
     await add({ username: "AnaLazo" }, caro.cookie);
-    expect(await ties(caro.cookie)).toEqual({ ties: {} });
+    expect(await ties(caro.cookie)).toEqual({ ties: {}, here: [] });
     expect((await call("GET", `/api/friends/room?room=${code}`)).status).toBe(401);
+  });
+
+  async function pals(...names: string[]) {
+    const [host, ...rest] = await Promise.all(names.map(register));
+    for (const [i, pal] of rest.entries()) {
+      await add({ username: names[i + 1] }, host!.cookie);
+      await add({ username: names[0] }, pal.cookie);
+    }
+    return [host!, ...rest];
+  }
+  const invite = async (username: string, cookie: string, room = code) => {
+    const res = await call("POST", "/api/friends/invite", { username, room }, cookie);
+    return res.status === 200 ? "ok" : `${res.status}`;
+  };
+  const invites = async (cookie: string) => (await call("GET", "/api/friends", undefined, cookie))
+    .json<{ invites: object[] }>().then((r) => r.invites);
+
+  test("se ve quién está en línea, jugando o desconectado", async () => {
+    const [ana, beto] = await pals("AnaVe", "BetoVe");
+    const status = async () => (await friends(ana!.cookie)).friends.map((f) => (f as unknown as { status: string }).status);
+    expect(await status()).toEqual(["offline"]);
+    await friends(beto!.cookie);
+    expect(await status()).toEqual(["online"]);
+    await call("GET", "/api/friends?busy=1", undefined, beto!.cookie);
+    expect(await status()).toEqual(["busy"]);
+    await env.DB.prepare("UPDATE presence SET seen_at = seen_at - 80000 WHERE user_id = ?").bind(beto!.id).run();
+    expect(await status()).toEqual(["offline"]);
+  });
+
+  test("quien organiza invita y su amigo entra sin contraseña; los demás no", async () => {
+    const [ana, beto, caro] = await pals("AnaInv", "BetoInv", "CaroInv");
+    expect(await invite("BetoInv", ana!.cookie)).toBe("409"); // Ana no está en la sala
+    const host = await join(code, "Ana", { user: ana!.id });
+    await setAccess(host, "password", "secreta");
+    expect(await enter({}, beto!.cookie)).toBe("password_required");
+    expect(await invite("BetoInv", ana!.cookie)).toBe("ok");
+    expect(await invites(beto!.cookie)).toEqual([{ from: "AnaInv", room: code }]);
+    expect(await invites(caro!.cookie)).toEqual([]);
+    expect(await enter({}, beto!.cookie)).toBe("ok");
+    expect(await enter({}, caro!.cookie)).toBe("password_required");
+
+    await call("POST", "/api/friends/dismiss", { username: "AnaInv" }, beto!.cookie);
+    expect(await invites(beto!.cookie)).toEqual([]);
+    expect(await invite("BetoInv", ana!.cookie)).toBe("429"); // no se insiste enseguida
+    // Cambiar el acceso anula las invitaciones.
+    await setAccess(host, "password", "otra");
+    expect(await enter({}, beto!.cookie)).toBe("password_required");
+  });
+
+  test("la invitación de otra persona avisa, pero no abre la puerta; y solo se invita a amigos", async () => {
+    const [ana, beto] = await pals("AnaDos", "BetoDos");
+    const [host, extra] = await pals("JefeDos", "NadieDos");
+    const owner = await join(code, "Jefe", { user: host!.id });
+    await join(code, "Ana", { user: ana!.id });
+    expect(await invite("NadieDos", ana!.cookie)).toBe("403");
+    expect(await invite("JefeDos", ana!.cookie)).toBe("403");
+    await setAccess(owner, "password", "secreta");
+    expect(await invite("BetoDos", ana!.cookie)).toBe("ok");
+    expect(await enter({}, beto!.cookie)).toBe("password_required");
+    await setAccess(owner, "friends");
+    expect(await invite("BetoDos", ana!.cookie)).toBe("409");
+    await join(code, "Nadie", { user: extra!.id });
+    expect(await invite("NadieDos", host!.cookie)).toBe("409"); // ya está dentro
+  });
+
+  test("volver a invitar a quien se sacó le permite regresar; al borrar la cuenta no queda rastro", async () => {
+    const [ana, beto] = await pals("AnaTres", "BetoTres");
+    const host = await join(code, "Ana", { user: ana!.id });
+    const guest = await join(code, "Beto", { user: beto!.id });
+    host.send({ t: "kick", slot: 1 });
+    await until(() => guest.closed, "expulsión");
+    expect(await enter({}, beto!.cookie)).toBe("kicked");
+    expect(await invite("BetoTres", ana!.cookie)).toBe("ok");
+    expect(await enter({}, beto!.cookie)).toBe("ok");
+    await friends(ana!.cookie);
+    await call("POST", "/api/auth/delete", { username: "AnaTres", password: "clave-de-prueba-larga" }, ana!.cookie);
+    expect(await one("SELECT 1 FROM room_invites WHERE from_id = ?", ana!.id)).toBeNull();
+    expect(await one("SELECT 1 FROM presence WHERE user_id = ?", ana!.id)).toBeNull();
   });
 
   test("borrar la cuenta borra sus amistades", async () => {

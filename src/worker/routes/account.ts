@@ -7,7 +7,7 @@ import { confirmIdentity } from "./auth";
 
 const PERSONAL_TABLES = [
   "sessions", "auth_tokens", "solo_attempts", "ghosts", "key_stats", "daily_results", "wpm_board_daily",
-  "user_stats", "device_stats", "elo_ratings", "elo_history", "season_final_standings",
+  "presence", "user_stats", "device_stats", "elo_ratings", "elo_history", "season_final_standings",
 ];
 
 /** GET /api/auth/account — solo lo ve su dueño. */
@@ -41,6 +41,7 @@ export async function deleteAccount(request: Request, env: Env, user: SessionUse
     ).bind(hash, salt, Date.now(), user.id),
     ...PERSONAL_TABLES.map((table) => run(`DELETE FROM ${table} WHERE user_id = ?`)),
     run("DELETE FROM friendships WHERE ? IN (low_id, high_id)"),
+    run("DELETE FROM room_invites WHERE ? IN (from_id, to_id)"),
     run("UPDATE users SET referred_by = NULL WHERE referred_by = ?"),
     run("UPDATE round_results SET nickname = 'Cuenta borrada', user_id = NULL WHERE user_id = ?"),
     run("UPDATE match_results SET nickname = 'Cuenta borrada', user_id = NULL WHERE user_id = ?"),
